@@ -12,7 +12,7 @@ $ reaper-sandbox jsfx Effects/MyPlugin/my_plugin.jsfx --param 0=6 --shot ui
   PASS JSFX loaded
   PASS JSFX exposes its 12 slider(s)
   PASS JSFX window screenshot captured  -- ok 980x620
-  PASS JSFX compiled (its @init ran)
+  PASS JSFX compiled (every code section ran)
 
 [summary] 4 passed, 0 failed
 ```
@@ -23,7 +23,7 @@ It was built to test the [Maker plugins](https://github.com/thareeqroshan/Reaper
 
 | Command | What happens | Catches |
 | --- | --- | --- |
-| `reaper-sandbox jsfx FILE` | Loads the JSFX on a track, runs audio, sets parameters, reads them back, optionally screenshots its window | JSFX that don't load, missing sliders, **compile errors** (REAPER still loads a broken JSFX and lists its sliders, so a copy of it writes a marker from `@init`; no marker means the code never compiled) |
+| `reaper-sandbox jsfx FILE` | Loads the JSFX on a track, runs audio, sets parameters, reads them back, optionally screenshots its window | JSFX that don't load, missing sliders, **compile errors** (REAPER still loads a broken JSFX and lists its sliders, and compiles each section on its own, so a copy of it writes a marker from every code section; a missing marker names the section that didn't compile) |
 | `reaper-sandbox reascript FILE` | Runs a ReaScript, ReaImGui GUIs included, with optional setup code first | Runtime errors, **errors inside `reaper.defer` loops** that REAPER would otherwise only print to the console |
 | `reaper-sandbox test DIR -j 2` | Runs every `t_*.lua` test file, split across parallel REAPER instances | Whatever your tests check |
 | `reaper-sandbox script FILE` | Runs your own Lua harness with the helper library | Anything else |

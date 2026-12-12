@@ -43,6 +43,7 @@ function reaper.gmem_write(i, v) gmem[i] = v end
 function reaper.gmem_read(i) return gmem[i] or 0 end
 function reaper.OnPlayButton() end
 function reaper.OnStopButton() end
+function reaper.GetTrackStateChunk() return true, "" end
 function reaper.time_precise() return clock end
 function reaper.defer(fn) queue[#queue + 1] = fn end
 function reaper.GetAppVersion() return "7.0-fake/linux-x86_64" end
@@ -61,9 +62,17 @@ function reaper.TrackFX_AddByName(tr, name, _, _)
   local src = read(RES .. "/Effects/" .. rel)
   if not src then return -1 end
   tr.fx[#tr.fx + 1] = { name = name, sliders = jsfx_sliders("\n" .. src) }
-  -- a JSFX that compiles runs its @init on load
-  local marker = src:match("\ngmem%[0%] = (%d+);")
-  if marker and jsfx_compiles(src) then gmem[0] = tonumber(marker) end
+  -- like REAPER, each section compiles on its own, and every section that compiles runs
+  local sections, cur = {}, nil
+  for line in (src .. "\n"):gmatch("([^\n]*)\n") do
+    if line:match("^@%a") then cur = {}; sections[#sections + 1] = cur
+    elseif cur then cur[#cur + 1] = line end
+  end
+  for _, lines in ipairs(sections) do
+    local code = table.concat(lines, "\n")
+    local slot, val = code:match("^gmem%[(%d+)%] = (%d+);")
+    if slot and jsfx_compiles(code) then gmem[tonumber(slot)] = tonumber(val) end
+  end
   return #tr.fx - 1
 end
 function reaper.TrackFX_GetNumParams(tr, fx) return #tr.fx[fx + 1].sliders + 2 end -- + bypass, wet

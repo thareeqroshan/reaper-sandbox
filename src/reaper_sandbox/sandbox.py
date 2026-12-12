@@ -101,25 +101,33 @@ def reaper_ini(sample_rate: int, block_size: int, now: int | None = None) -> str
 
 PROBE_GMEM = "reaper_sandbox_probe"
 PROBE_VALUE = 7413
+# Each code section gets its own gmem slot. REAPER compiles sections separately: a syntax error in
+# @sample leaves @init running, so every section has to prove it ran.
+PROBE_SECTIONS = ("init", "slider", "block", "sample", "gfx", "serialize")
 
 
-def jsfx_probe_source(text: str) -> str | None:
-    """A copy of a JSFX whose @init writes a marker to shared memory.
+def jsfx_probe_source(text: str) -> tuple[str, list[str]] | None:
+    """A copy of a JSFX whose code sections each write a marker to shared memory.
 
-    REAPER loads a JSFX that fails to compile and still shows its sliders, so the only reliable sign
-    that the code compiled is that it ran. Returns None if the JSFX already picks its own gmem
-    namespace (we can't add ours without changing what it does).
+    REAPER loads a JSFX that fails to compile and still lists its sliders, so the only reliable sign
+    that a section compiled is that it ran. Returns the copy and the sections it marks, or None if the
+    JSFX already picks its own gmem namespace (we can't add ours without changing what it does).
     """
     if re.search(r"^options:.*\bgmem=", text, re.M):
         return None
-    marker = f"gmem[0] = {PROBE_VALUE};"
-    if re.search(r"^@init\b", text, re.M):
-        body = re.sub(r"^(@init\b[^\n]*)$", lambda m: m.group(1) + "\n" + marker, text, count=1, flags=re.M)
-    elif re.search(r"^@\w", text, re.M):
-        body = re.sub(r"^(@\w)", lambda m: "@init\n" + marker + "\n\n" + m.group(1), text, count=1, flags=re.M)
-    else:
-        body = text.rstrip("\n") + "\n\n@init\n" + marker + "\n"
-    return f"options:gmem={PROBE_GMEM}\n" + body
+    found: list[str] = []
+
+    def mark(m: re.Match) -> str:
+        name = m.group(2)
+        if name not in found:
+            found.append(name)
+        return f"{m.group(1)}\ngmem[{PROBE_SECTIONS.index(name)}] = {PROBE_VALUE};"
+
+    names = "|".join(PROBE_SECTIONS)
+    body = re.sub(rf"^(@({names})\b[^\n]*)$", mark, text, flags=re.M)
+    if not found:
+        return None
+    return f"options:gmem={PROBE_GMEM}\n" + body, [n for n in PROBE_SECTIONS if n in found]
 
 
 def jsfx_slider_count(path: Path) -> int:

@@ -84,14 +84,15 @@ class TestHelpers(unittest.TestCase):
 
     def test_probe_source(self):
         src = (EX / "jsfx" / "tiny_gain.jsfx").read_text()
-        probe = sandbox.jsfx_probe_source(src)
+        probe, sections = sandbox.jsfx_probe_source(src)
         self.assertTrue(probe.startswith("options:gmem=reaper_sandbox_probe\n"))
-        self.assertIn("@init\ngmem[0] = 7413;", probe)
-        self.assertEqual(probe.count("@init"), src.count("@init") or 1)
-        # no @init: one is added before the first section
-        self.assertIn("@init\ngmem[0] = 7413;\n\n@sample", sandbox.jsfx_probe_source("desc:x\n@sample\nspl0=0;\n"))
-        # a JSFX with its own gmem namespace is left alone
+        self.assertIn("@slider\ngmem[1] = 7413;", probe)
+        self.assertIn("@sample\ngmem[3] = 7413;", probe)
+        self.assertRegex(probe, r"@gfx 320 120\ngmem\[4\] = 7413;")
+        self.assertEqual(sections, [n for n in sandbox.PROBE_SECTIONS if "@" + n in src])
+        # a JSFX with its own gmem namespace, or no code at all, is left alone
         self.assertIsNone(sandbox.jsfx_probe_source("desc:x\noptions:gmem=mine\n@init\n"))
+        self.assertIsNone(sandbox.jsfx_probe_source("desc:x\nslider1:0<0,1>a\n"))
 
     def test_shard_round_robin(self):
         self.assertEqual(cli.shard([1, 2, 3, 4, 5], 2), [[1, 3, 5], [2, 4]])
@@ -153,7 +154,7 @@ class TestGeneratedLua(unittest.TestCase):
     def test_harnesses_compile(self):
         cases = [
             runners.jsfx_harness(lib_path=self.lib, jsfx_name='a"b.jsfx', params=[(0, 1.5)], duration=0.5,
-                                 shot_name="ui", eval_lua=self.odd, probe_name="p.jsfx"),
+                                 shot_name="ui", eval_lua=self.odd, probe_name="p.jsfx", probe_sections=["init", "sample"]),
             runners.jsfx_harness(lib_path=self.lib, jsfx_name="x.jsfx", params=[], duration=0.1),
             runners.reascript_harness(lib_path=self.lib, script_path=self.odd, setup_path=self.odd, wait_sec=1,
                                       shot_name="gui", shot_title="My Window"),
@@ -186,13 +187,14 @@ class TestEndToEnd(unittest.TestCase):
         self.assertIn("0:Gain (dB)=6", out)
         self.assertIn("1:Invert=0", out)
         self.assertIn("PASS JSFX exposes its 2 slider(s)", out)
-        self.assertIn("PASS JSFX compiled (its @init ran)", out)
+        self.assertIn("PASS JSFX compiled (every code section ran)", out)
 
     def test_jsfx_compile_error_fails(self):
         rc, out, _ = self.run_cli("jsfx", str(ROOT / "tests" / "fixtures" / "broken_compile.jsfx"))
         self.assertEqual(rc, 1, out)
         self.assertIn("PASS JSFX exposes its 1 slider(s)", out)
-        self.assertIn("FAIL JSFX compiled (its @init ran)", out)
+        self.assertIn("FAIL JSFX compiled (every code section ran)", out)
+        self.assertIn("never ran: @sample", out)
 
     def test_reascript_mode_catches_errors(self):
         with tempfile.TemporaryDirectory() as d:

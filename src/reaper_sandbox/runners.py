@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .sandbox import PROBE_GMEM, PROBE_VALUE
+from .sandbox import PROBE_GMEM, PROBE_SECTIONS, PROBE_VALUE
 
 
 def lua_long_string(text: str) -> str:
@@ -33,6 +33,7 @@ def jsfx_harness(
     shot_name: str = "",
     eval_lua: Path | None = None,
     probe_name: str = "",
+    probe_sections: list[str] | None = None,
     sliders: int = 0,
 ) -> str:
     """Load one JSFX on a track, run audio, sample parameters, optionally screenshot its window."""
@@ -62,24 +63,36 @@ def jsfx_harness(
   S.check("JSFX window screenshot captured", ack:find("^ok ") ~= nil, ack)
 """
     probe_block = ""
-    if probe_name:
+    if probe_name and probe_sections:
+        slots = ", ".join(f"{{ {PROBE_SECTIONS.index(n)}, {json.dumps(n)} }}" for n in probe_sections)
         probe_block = f"""
-  -- REAPER loads a JSFX that fails to compile and still lists its sliders, so check that the code ran:
-  -- a copy of it writes a marker to shared memory from @init.
+  -- REAPER loads a JSFX that fails to compile and still lists its sliders, and it compiles each section on
+  -- its own, so a copy of the JSFX writes a marker to shared memory from every code section.
   reaper.gmem_attach({json.dumps(PROBE_GMEM)})
-  reaper.gmem_write(0, 0)
+  for i = 0, {len(PROBE_SECTIONS) - 1} do reaper.gmem_write(i, 0) end
+  local slots = {{ {slots} }}
   local ptr = S.new_track("jsfx_compile_probe")
   local pfx = reaper.TrackFX_AddByName(ptr, "JS:" .. {json.dumps(probe_name)}, false, -1)
-  local ran, played = false, false
-  local t0 = reaper.time_precise()
-  while pfx >= 0 and reaper.time_precise() - t0 < 6 do
-    if reaper.gmem_read(0) == {PROBE_VALUE} then ran = true break end
-    if not played and reaper.time_precise() - t0 > 1.5 then reaper.OnPlayButton() played = true end
-    S.sleep(0.1)
+  local function missing()
+    local m = {{}}
+    for _, s in ipairs(slots) do if reaper.gmem_read(s[1]) ~= {PROBE_VALUE} then m[#m + 1] = "@" .. s[2] end end
+    return m
   end
-  if played then reaper.OnStopButton() end
-  S.check("JSFX compiled (its @init ran)", ran,
-    ran and "" or "the JSFX loaded but its code never ran: most likely a compile error (open the window shot to read it)")
+  if pfx >= 0 then
+    reaper.TrackFX_Show(ptr, pfx, 3)          -- runs @gfx
+    reaper.GetTrackStateChunk(ptr, "", false)  -- runs @serialize
+    local t0, played = reaper.time_precise(), false
+    while #missing() > 0 and reaper.time_precise() - t0 < 6 do
+      if not played and reaper.time_precise() - t0 > 1.5 then reaper.OnPlayButton() played = true end
+      S.sleep(0.1)
+      reaper.GetTrackStateChunk(ptr, "", false)
+    end
+    if played then reaper.OnStopButton() end
+    reaper.TrackFX_Show(ptr, pfx, 2)
+  end
+  local m = missing()
+  S.check("JSFX compiled (every code section ran)", pfx >= 0 and #m == 0,
+    #m == 0 and "" or ("never ran: " .. table.concat(m, ", ") .. " (most likely a compile error; open the window shot to read it)"))
   reaper.DeleteTrack(ptr)
 """
     return (
