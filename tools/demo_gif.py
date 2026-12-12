@@ -77,12 +77,13 @@ def shot_frame(shot: Path, caption: str) -> Image.Image:
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
     s = Image.open(shot).convert("RGB")
-    s.thumbnail((W - 2 * PAD, H - 2 * PAD - 40))
-    x, y = (W - s.width) // 2, PAD
+    scale = min((W - 2 * PAD) / s.width, (H - 2 * PAD - 48) / s.height, 1.4)
+    s = s.resize((round(s.width * scale), round(s.height * scale)), Image.Resampling.LANCZOS)
+    x, y = (W - s.width) // 2, (H - s.height - 40) // 2
     d.rectangle((x - 2, y - 2, x + s.width + 1, y + s.height + 1), outline=RED, width=2)
     img.paste(s, (x, y))
     tw = d.textlength(caption, font=MONO_B)
-    d.text(((W - tw) // 2, H - PAD - 18), caption, font=MONO_B, fill=FG)
+    d.text(((W - tw) // 2, y + s.height + 20), caption, font=MONO_B, fill=FG)
     return img
 
 
