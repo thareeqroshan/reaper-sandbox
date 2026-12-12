@@ -38,18 +38,25 @@ No invented numbers, users, adopters or benchmarks. Every number in the README o
 
 ## Roadmap
 
-Kept current by the engine side. Presentation items are tagged (P).
+Kept current by the engine side.
 
 Engine:
-1. [ ] PR #2: screen recording with captions, plus recorded session demo media (`session.mp4`/`session.gif`, MIDI editor, ReaEQ and mixed-session screenshots).
-2. [ ] Live session and MCP server: `reaper-sandbox serve` keeps one REAPER open for step-by-step Lua, screenshots and state queries; `reaper-sandbox mcp` is a stdio MCP server. One-command use via `uvx reaper-sandbox mcp`, plus a Docker image for macOS/Windows. Config snippets for Claude Code, Cursor, VS Code, Codex and Gemini CLI; a drop-in SKILL.md and an AGENTS.md snippet; `server.json` for the official MCP Registry (publishing needs Thareeq).
-3. [ ] `init` scaffolding; docs folder (CLI, Lua API, recipes, troubleshooting).
-4. [ ] Reliability: apt retries in the action, a REAPER and Python version matrix, ruff, a changelog, a release workflow on tags (PyPI trusted publishing, ghcr image, MCP Registry publish).
+- [ ] PR #2: screen recording with captions, plus the session demo.
+- [ ] Live session and MCP server: one REAPER stays open; tools for Lua, screenshots (main window, any window, full screen), project state, actions, installing files, recording. `uvx reaper-sandbox mcp` with auto-setup.
+- [ ] Every REAPER surface, each with an example, an MCP tool and CI-captured media:
+  - JSFX: compile check, UI screenshot, parameter sweeps.
+  - ReaScript in Lua, EEL and Python, including ReaImGui GUIs.
+  - Actions and custom actions.
+  - Projects: `.rpp` load, save, inspect.
+  - Rendering: render to file, check loudness and peaks.
+  - Themes: load a `.ReaperTheme` / `.ReaperThemeZip` and screenshot arrange, mixer and FX windows.
+  - Extensions: `.so` load check.
+  - MIDI editing.
+- [ ] One-step client setup: copy-paste config for Claude Code, Claude Desktop, Cursor, VS Code, Codex, Gemini CLI and Windsurf; a SKILL.md and an AGENTS.md snippet; a Docker image for macOS/Windows; `server.json` for the official MCP Registry (Thareeq publishes).
+- [ ] `init` scaffolding, plus docs: CLI, Lua API, MCP tools, recipes per surface, troubleshooting.
+- [ ] Reliability and releases: apt retries, a REAPER/Python version matrix, ruff, a changelog, a release workflow on tags (PyPI, ghcr, MCP Registry).
 
-Presentation:
-- [ ] (P) README landing that leads with `session.gif` once PR #2 lands.
-- [ ] (P) "Use it from your agent" section once item 2 lands, reusing the engine side's config snippets verbatim. The "for humans or agents" angle is fine in this repo.
-- [ ] (P) Docs look, once the docs folder from item 3 exists.
+Presentation (P): full freedom for the presentation side. The media list per surface grows in `docs/media/README.md` as captures land. Astra's session recording: commit its script as `examples/demos/<name>.lua` (an `astra/` PR is fine) and the engine side wires it into `demo-media.yml` so CI re-records it; until then, don't quote check counts from it.
 
 ## Status
 
