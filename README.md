@@ -1,60 +1,34 @@
 # reaper-sandbox
 
-**Automated tests for REAPER scripts and JSFX plugins. Each run starts a throwaway REAPER with no screen, locally or on GitHub Actions.**
+**Run code in a fresh copy of REAPER. Get checks, screenshots and a process exit code.**
 
-Most REAPER scripts and JSFX are tested the same way: open REAPER, click around, listen. reaper-sandbox makes that repeatable. It starts a fresh copy of REAPER on a virtual display with Dummy Audio, installs your files where ReaPack would put them, runs your script or plugin, answers any dialogs, takes screenshots, and reports pass or fail.
+[First run](#quick-start) · [GitHub Actions](#on-github-actions) · [Coding agents](#for-ai-coding-agents) · [Lua tests](#writing-tests) · [How it works](#how-it-works)
 
-```console
-$ reaper-sandbox jsfx Effects/MyPlugin/my_plugin.jsfx --param 0=6 --shot ui
-[jsfx] REAPER pid 4182 on :1
+![A script builds a session, writes MIDI, sweeps ReaEQ and plays the mix in REAPER](docs/media/session.gif)
 
-[jsfx] status: done
-  PASS JSFX loaded
-  PASS JSFX exposes its 12 slider(s)
-  PASS JSFX window screenshot captured  -- ok 980x620
-  PASS JSFX compiled (every code section ran)
-
-[summary] 4 passed, 0 failed
-```
-
-A JSFX with a syntax error in `@sample`, run on real REAPER 7.86 in this repo's CI. REAPER still loads it and lists its slider; the run fails because `@sample` never ran, and the window screenshot shows the error. The GIF is recorded by the [`demo-gif`](.github/workflows/demo-gif.yml) workflow.
-
-![reaper-sandbox catching a broken JSFX on real REAPER](docs/media/broken-jsfx.gif)
-
-It was built to test the [Maker plugins](https://github.com/thareeqroshan/ReaperStuff) (seven JSFX and their companion scripts) and grew into a general tool.
-
-## What it checks
-
-| Command | What happens | Catches |
-| --- | --- | --- |
-| `reaper-sandbox jsfx FILE` | Loads the JSFX on a track, runs audio, sets parameters, reads them back, optionally screenshots its window | JSFX that don't load, missing sliders, **compile errors** (REAPER still loads a broken JSFX and lists its sliders, and compiles each section on its own, so a copy of it writes a marker from every code section; a missing marker names the section that didn't compile) |
-| `reaper-sandbox reascript FILE` | Runs a ReaScript, ReaImGui GUIs included, with optional setup code first | Runtime errors, **errors inside `reaper.defer` loops** that REAPER would otherwise only print to the console |
-| `reaper-sandbox test DIR -j 2` | Runs every `t_*.lua` test file, split across parallel REAPER instances | Whatever your tests check |
-| `reaper-sandbox script FILE` | Runs your own Lua harness with the helper library | Anything else |
-
-Every run uses a fresh copy of REAPER, so tests can't affect each other or your own REAPER setup.
+[Watch the MP4](docs/media/session.mp4) · [Read the Lua demo](examples/demos/session.lua) · [CI recording](https://github.com/thareeqroshan/reaper-sandbox/actions/runs/48920412054)
 
 ## Quick start
 
+On **Linux x86_64** with Git and Python 3.12 including venv, paste this into a terminal. The setup step uses sudo for system packages on Ubuntu and verifies the downloaded REAPER build and extensions.
+
 ```bash
-pip install git+https://github.com/thareeqroshan/reaper-sandbox
-reaper-sandbox setup --apt     # REAPER + js_ReaScriptAPI + ReaImGui, pinned and checksum-verified
-reaper-sandbox doctor          # check everything is in place
-reaper-sandbox jsfx path/to/plugin.jsfx --shot ui
+git clone https://github.com/thareeqroshan/reaper-sandbox.git &&
+cd reaper-sandbox &&
+python3 -m venv .venv &&
+. .venv/bin/activate &&
+python -m pip install . &&
+reaper-sandbox setup --apt &&
+reaper-sandbox doctor &&
+reaper-sandbox jsfx examples/jsfx/tiny_gain.jsfx --param 0=6 --shot tiny_gain
 ```
 
-Linux x86_64 only. REAPER runs on Linux natively; your scripts don't need to be Linux-specific.
+Open `shots/tiny_gain.png` to see the gain control. Try the [track creation script](examples/scripts/make_tracks.lua) and the [example tests](examples/tests) in the same shell.
 
-## On GitHub Actions
-
-```yaml
-- uses: actions/checkout@v4
-- uses: thareeqroshan/reaper-sandbox@main
-  with:
-    run: test tests -j 2 --install Effects/MyPlugin:Effects/MyPlugin
+```bash
+reaper-sandbox reascript examples/scripts/make_tracks.lua
+reaper-sandbox test examples/tests -j 2 --install examples/jsfx:Effects/tiny --env EXAMPLES="$PWD/examples"
 ```
-
-The action installs the system packages and caches REAPER between runs. Screenshots are uploaded as an artifact, so you can look at your plugin's UI from a pull request.
 
 ## Audio: render, measure, compare
 
@@ -74,29 +48,91 @@ reaper-sandbox audio null a.wav b.wav --threshold -90               # exit 1 if 
 
 ## Recording a run
 
-Add `--record run.mp4` (or `.gif`, repeatable) to any command to record REAPER's virtual screen. In a script, `S.caption("text")` burns a caption into the video from that moment, `S.record_start()` trims the startup off, and `S.screen(name)` saves a full-screen PNG. Needs `ffmpeg`.
+With ffmpeg installed, replay the film above from the repository root.
 
 ```bash
 reaper-sandbox script examples/demos/session.lua --screen 1280x720x24 --record session.mp4
 ```
 
-![A session built, edited and mixed by examples/demos/session.lua on real REAPER](docs/media/session.gif)
+Add `--record run.mp4` or `--record run.gif` to a run. Repeat the flag for both formats. In Lua, `S.record_start()` trims startup, `S.caption("text")` adds a caption and `S.screen(name)` saves the full display.
+
+| MIDI editor | ReaEQ | Mixer |
+| --- | --- | --- |
+| [![Keys and velocities](docs/media/demo_midi_editor.png)](docs/media/demo_midi_editor.png) | [![Filter sweep on the pad](docs/media/demo_reaeq.png)](docs/media/demo_reaeq.png) | [![Arrangement and mixer](docs/media/demo_session.png)](docs/media/demo_session.png) |
+
+## What it checks
+
+| Task | Command | Evidence |
+| --- | --- | --- |
+| Test a JSFX | `reaper-sandbox jsfx FILE --shot ui` | Slider values, section execution and a window screenshot |
+| Run a Lua ReaScript | `reaper-sandbox reascript FILE` | Runtime errors, including errors inside deferred loops |
+| Drive a project | `reaper-sandbox script FILE` | Your Lua harness can call REAPER functions, wait for the UI and record checks |
+| Run a suite | `reaper-sandbox test DIR -j 2` | Checks from `t_*.lua` files split across parallel REAPER instances |
+
+### A plugin can load and still be broken
+
+![The CI run detects a missing sample section](docs/media/broken-jsfx.gif)
+
+The [broken fixture](tests/fixtures/broken_compile.jsfx) loads and exposes a slider. REAPER compiles each section independently. The runner instruments a copy so a missing execution marker identifies the failing section. [See the real REAPER job](https://github.com/thareeqroshan/reaper-sandbox/actions/runs/48914344744/job/150437425507).
+
+```bash
+# Expected to fail with "never ran: @sample"
+reaper-sandbox jsfx tests/fixtures/broken_compile.jsfx --shot broken
+```
+
+## On GitHub Actions
+
+Add this job to a workflow in a repository containing your plugin. Replace the file path with yours. The action installs dependencies, caches REAPER and uploads screenshots as `reaper-sandbox-shots`.
+
+```yaml
+jobs:
+  check-plugin:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: thareeqroshan/reaper-sandbox@main
+        with:
+          run: jsfx Effects/MyPlugin/my_plugin.jsfx --shot ui
+```
+
+[See the complete workflow for this repository](.github/workflows/ci.yml) · [Action inputs](action.yml)
+
+## For AI coding agents
+
+In Claude Code, Cursor, VS Code, Codex or Gemini CLI, enable terminal access in the Linux checkout from [Quick start](#quick-start). Paste this request into the client. It runs the CLI directly. [Native MCP setup is tracked separately](https://github.com/thareeqroshan/reaper-sandbox/issues/5).
+
+```text
+From the reaper-sandbox repository root, run
+.venv/bin/reaper-sandbox jsfx examples/jsfx/tiny_gain.jsfx --param 0=6 --shot tiny_gain
+Report the actual checks and exit code. Show shots/tiny_gain.png if available.
+Do not edit files or change the tests.
+```
+
+For repeated work, add these instructions to your project's `AGENTS.md` or `CLAUDE.md` after installing the CLI in its environment.
+
+```markdown
+## Testing in REAPER
+- Smoke-test a JSFX: `reaper-sandbox jsfx <file> --shot ui`, then open shots/ui.png to check the layout.
+- Run a ReaScript: `reaper-sandbox reascript <file> --shot gui`.
+- Run the test suite before committing: `reaper-sandbox test tests -j 2 --install <package>:<dest>`.
+- A failing check prints its detail; fix the cause and run it again. Don't change a test to make it pass.
+```
 
 ## Writing tests
 
 A test file returns a function that receives `S`, the helper library:
 
 ```lua
--- tests/t_gain.lua
+-- Example test: each test file returns function(S). See the README for everything on S.
 return function(S)
   local tr = S.new_track("gain test")
-  local fx = reaper.TrackFX_AddByName(tr, "JS:MyPlugin/gain.jsfx", false, -1)
-  if not S.check("plugin loads", fx >= 0) then return end
-
+  local fx = reaper.TrackFX_AddByName(tr, "JS:tiny/tiny_gain.jsfx", false, -1)
+  if not S.check("Tiny Gain loads", fx >= 0) then return end
   reaper.TrackFX_SetParam(tr, fx, 0, 6)
-  S.sleep(0.3)                       -- REAPER keeps running audio while the test waits
-  S.check("gain holds", reaper.TrackFX_GetParam(tr, fx, 0) == 6)
-  S.shot("gain_ui", "gain.jsfx")     -- screenshot the window whose title contains "gain.jsfx"
+  S.sleep(0.3)  -- let audio run
+  S.check("gain parameter holds its value", math.abs(reaper.TrackFX_GetParam(tr, fx, 0) - 6) < 1e-6)
+  local _, name = reaper.TrackFX_GetParamName(tr, fx, 0)
+  S.check("first parameter is Gain", name:find("Gain") ~= nil, name)
 end
 ```
 
@@ -115,6 +151,8 @@ Install what your tests need with `--install SRC[:DEST]`, where DEST is relative
 
 ## How it works
 
+Each run uses its own portable REAPER and virtual display. Scripts still run with the host user’s permissions. Run trusted code only.
+
 ```mermaid
 flowchart LR
   A[reaper-sandbox CLI] -->|copies| B[fresh portable REAPER<br/>+ your files + extensions]
@@ -131,20 +169,6 @@ flowchart LR
 3. **Harness:** the command generates a `__startup.lua` that REAPER runs on launch. Tests run inside `reaper.defer` as coroutines, so `S.sleep` lets REAPER keep processing audio and GUIs.
 4. **Back channel:** the Lua side writes `result.json` and screenshot requests to files; the Python side watches for them, takes the screenshots with ImageMagick, and answers dialogs with xdotool.
 5. **Reproducible:** `setup` downloads a pinned REAPER build and extensions and verifies their SHA-256 checksums, so every machine and CI run tests against the same binaries.
-
-## For AI coding agents
-
-reaper-sandbox gives an agent fast, checkable feedback on a DAW plugin: it can make a change, run REAPER, read the pass/fail list and look at the screenshot, without anyone opening REAPER. Add this to your repo's `AGENTS.md` or `CLAUDE.md`:
-
-```markdown
-## Testing in REAPER
-- Smoke-test a JSFX: `reaper-sandbox jsfx <file> --shot ui`, then open shots/ui.png to check the layout.
-- Run a ReaScript: `reaper-sandbox reascript <file> --shot gui`.
-- Run the test suite before committing: `reaper-sandbox test tests -j 2 --install <package>:<dest>`.
-- A failing check prints its detail; fix the cause and run it again. Don't change a test to make it pass.
-```
-
-ReaperStuff works this way: an agent runs the instant checks first, then a headless REAPER run with screenshots, and can send the full suite to GitHub's runners. The fast checks also run on every pull request.
 
 ## Testing reaper-sandbox itself
 
