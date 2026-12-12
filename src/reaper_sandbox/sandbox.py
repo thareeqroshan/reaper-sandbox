@@ -310,8 +310,24 @@ def contact_sheet(pngs: list[Path], dest: Path, cols: int = 3, width: int = 490)
 def handle_dialogs(env, reaper_pid, wins, out: Path, state: dict, log) -> None:
     answers_file = out / "answers.txt"
     answers = dialogs.parse_answers(answers_file.read_text(encoding="utf-8")) if answers_file.exists() else []
+    visible = {wid for wid, pid, _ in wins if pid == reaper_pid}
+    retries = state.setdefault("retry", {})
+    for old in set(state["seen"]) - visible:
+        state["seen"].pop(old)
+        state["done"].discard(old)
+        state["logged"].discard(old)
+        retries.pop(old, None)
     for wid, pid, title in wins:
-        if pid != reaper_pid or wid in state["done"]:
+        if pid != reaper_pid:
+            continue
+        if wid in state["done"]:
+            # Never repeat a typed answer or an affirmative click. Dismiss a stuck
+            # prompt with Escape, leaving final termination to the run deadline.
+            count, at = retries.get(wid, (0, float("inf")))
+            if count < 2 and time.monotonic() >= at:
+                xdotool(env, "windowactivate", "--sync", wid, "key", "Escape")
+                retries[wid] = (count + 1, time.monotonic() + 2)
+                log(f"dialog '{title}' still open: pressed Escape")
             continue
         if not dialogs.is_dialog(title):
             continue
@@ -350,6 +366,7 @@ def handle_dialogs(env, reaper_pid, wins, out: Path, state: dict, log) -> None:
             continue
         xdotool(env, "windowactivate", "--sync", wid, "key", *act.keys)
         state["done"].add(wid)
+        retries[wid] = (0, time.monotonic() + 2)
         log(f"dialog '{title}': {act.note}")
 
 
@@ -507,6 +524,7 @@ def run(cfg: RunConfig) -> dict:
                     p.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     p.kill()
+                    p.wait(timeout=3)
         if cfg.keep:
             log(f"kept sandbox at {root}")
         else:
