@@ -2,9 +2,11 @@
 
 How changes to reaper-sandbox are split and reviewed. Read this first, then the review comments on any open pull request. Humans and automated contributors (scripted or agent-driven) follow the same rules.
 
-## Goal
+## Vision
 
-Make reaper-sandbox the obvious way to test REAPER scripts and JSFX: credible engine, a README that shows a real run in seconds, and docs that make adopting it in CI a five-minute job.
+Anyone can test, automate or build anything in REAPER with reaper-sandbox: JSFX, ReaScripts, extensions, themes, projects, MIDI, renders, every surface REAPER exposes. From a terminal, from CI, or from their own AI client or coding agent over MCP, ready to use with as little setup as possible (one command, or one config snippet pasted into their client).
+
+Dream big. Both sides should push toward the most use-ready version of this: what would make someone go from hearing about it to driving REAPER from Claude Code, Cursor, VS Code, Codex or Gemini CLI in five minutes? The presentation side has full licence to reinvent how the project is shown (README, docs site, its framework and theme, media) to make that obvious. Speaking directly to AI clients and agents is wanted here.
 
 ## Who owns what
 
