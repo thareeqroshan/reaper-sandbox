@@ -6,6 +6,8 @@
 --   S.sleep(seconds)            wait while REAPER keeps running (only inside S.run)
 --   S.wait(fn, timeout)         wait until fn() is true (returns false on timeout)
 --   S.shot(name, title)         screenshot the newest REAPER window, or one whose title contains `title`
+--   S.screen(name)              screenshot the whole virtual screen
+--   S.caption(text)             show a caption in the --record video from now on ("" clears it)
 --   S.new_track(name)           append a track and return it
 --   S.clear()                   delete every track in the project
 --   S.run(fn)                   run fn(S) as a coroutine inside REAPER's defer loop, then write the results
@@ -64,6 +66,15 @@ function S.shot(name, title)
   if a then a:close() end
   S.log("shot", name, s)
   return s
+end
+
+function S.screen(name) return S.shot(name, "@screen") end
+
+local capn = 0
+function S.caption(text)
+  capn = capn + 1
+  write_atomic(OUT .. SEP .. "captionreq_" .. capn .. ".txt", tostring(text or ""))
+  S.log("caption", text)
 end
 
 function S.new_track(name)

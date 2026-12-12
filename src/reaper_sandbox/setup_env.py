@@ -118,4 +118,5 @@ def doctor() -> int:
     for name, (_, filename, _) in EXTENSIONS.items():
         print(f"  {'ok ' if (PLUGINS_DIR / filename).exists() else '-- '} {name}")
     print(f"  {'ok ' if LICENSE_PATH.exists() else '-- '} license  ({LICENSE_PATH}, optional)")
+    print(f"  {'ok ' if shutil.which('ffmpeg') else '-- '} ffmpeg   (optional, for --record)")
     return 0 if ok and has_reaper else 1
