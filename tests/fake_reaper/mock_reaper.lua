@@ -42,6 +42,20 @@ function reaper.gmem_attach(_) end
 function reaper.gmem_write(i, v) gmem[i] = v end
 function reaper.gmem_read(i) return gmem[i] or 0 end
 function reaper.OnPlayButton() end
+-- rendering: the fake "renders" by copying the last inserted media file (a passthrough mix)
+local projinfo, media = {}, nil
+function reaper.GetSetProjectInfo(_, k, v, set) if set then projinfo[k] = v end return projinfo[k] or 0 end
+function reaper.GetSetProjectInfo_String(_, k, v, set) if set then projinfo[k] = v end return true, projinfo[k] or "" end
+function reaper.SetOnlyTrackSelected() end
+function reaper.SetEditCurPos() end
+function reaper.InsertMedia(p) media = p return 1 end
+function reaper.Main_OnCommand(id)
+  if id == 42230 and media and projinfo.RENDER_FILE then
+    local src = read(media)
+    local f = io.open(projinfo.RENDER_FILE .. "/" .. projinfo.RENDER_PATTERN .. ".wav", "wb")
+    f:write(src) f:close()
+  end
+end
 function reaper.OnStopButton() end
 function reaper.GetTrackStateChunk() return true, "" end
 function reaper.time_precise() return clock end

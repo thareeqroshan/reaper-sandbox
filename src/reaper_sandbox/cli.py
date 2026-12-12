@@ -71,7 +71,122 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--jobs", "-j", type=int, default=1, help="parallel REAPER instances")
     t.add_argument("--filter", "-k", default="", help="only tests whose name contains this")
     add_common(t)
+    a = sub.add_parser("audio", help="test signals, offline renders through REAPER, analysis and null tests")
+    asub = a.add_subparsers(dest="audio_cmd", required=True)
+    an = asub.add_parser("analyze", help="loudness, peaks, clipping, silence, DC offset of a WAV, as JSON")
+    an.add_argument("file")
+    an.add_argument("--spectrogram", default="", metavar="PNG")
+    an.add_argument("--waveform", default="", metavar="PNG")
+    sg = asub.add_parser("signal", help="write a test signal: sine, sweep, impulse, noise, pink, silence")
+    sg.add_argument("kind")
+    sg.add_argument("out")
+    sg.add_argument("--seconds", type=float, default=2.0)
+    sg.add_argument("--sr", type=int, default=48000)
+    sg.add_argument("--level", type=float, default=-6.0, help="dBFS (default -6)")
+    sg.add_argument("--freq", type=float, default=1000.0, help="sine frequency")
+    sg.add_argument("--channels", type=int, default=2)
+    nl = asub.add_parser("null", help="null test: subtract B from A; fails if the residual peak is above --threshold")
+    nl.add_argument("a")
+    nl.add_argument("b")
+    nl.add_argument("--threshold", type=float, default=-90.0, help="dBFS (default -90)")
+    rn = asub.add_parser("render", help="render audio through FX in a headless REAPER, then analyze it")
+    src = rn.add_mutually_exclusive_group()
+    src.add_argument("--input", default="", metavar="WAV", help="audio to process")
+    src.add_argument("--signal", default="sweep", help="test signal to process when there is no --input (default sweep)")
+    rn.add_argument("--seconds", type=float, default=2.0, help="test signal length")
+    rn.add_argument("--jsfx", action="append", default=[], metavar="FILE", help="JSFX file to insert (repeatable, in order)")
+    rn.add_argument("--fx", action="append", default=[], metavar="NAME", help="REAPER FX by name, e.g. ReaEQ (repeatable)")
+    rn.add_argument("--param", action="append", default=[], metavar="FX:IDX=VALUE",
+                    help="set a parameter on the FX at position FX (0 = first inserted), e.g. 0:0=6")
+    rn.add_argument("--out", required=True, metavar="WAV")
+    rn.add_argument("--reference", default="", metavar="WAV", help="null-test the render against this file")
+    rn.add_argument("--threshold", type=float, default=-90.0)
+    rn.add_argument("--tail", type=int, default=0, metavar="MS", help="render this much tail after the input")
+    rn.add_argument("--float", action="store_true", help="render 32-bit float instead of 24-bit")
+    rn.add_argument("--spectrogram", default="", metavar="PNG")
+    rn.add_argument("--waveform", default="", metavar="PNG")
+    add_common(rn)
     return ap
+
+
+def parse_fx_params(items: list[str]) -> list[tuple[int, int, float]]:
+    out = []
+    for item in items:
+        try:
+            left, v = item.split("=", 1)
+            fi, p = left.split(":", 1)
+            out.append((int(fi), int(p), float(v)))
+        except ValueError:
+            raise SystemExit(f"--param must be FX:IDX=VALUE, got {item!r}")
+    return out
+
+
+def audio_main(args) -> int:
+    import json
+
+    from . import audio
+
+    def pictures(wav: Path, res: dict) -> None:
+        for kind in ("spectrogram", "waveform"):
+            dest = getattr(args, kind, "")
+            if dest:
+                res[kind] = {"file": dest, "status": audio.picture(wav, dest, kind)}
+
+    if args.audio_cmd == "signal":
+        x = audio.signal(args.kind, args.seconds, args.sr, args.level, args.freq, args.channels)
+        audio.write_wav(args.out, x, args.sr)
+        print(json.dumps({"file": args.out, **audio.analyze(x, args.sr)}, indent=2))
+        return 0
+    if args.audio_cmd == "analyze":
+        res = audio.analyze_file(args.file)
+        pictures(Path(args.file), res)
+        print(json.dumps(res, indent=2))
+        return 0
+    if args.audio_cmd == "null":
+        a, _ = audio.read_wav(args.a)
+        b, _ = audio.read_wav(args.b)
+        res = audio.null_test(a, b, args.threshold)
+        print(json.dumps(res, indent=2))
+        return 0 if res["passed"] else 1
+
+    # render
+    tmp = Path(tempfile.mkdtemp(prefix="rs-audio-"))
+    if args.input:
+        inp = Path(args.input).resolve()
+        if not inp.exists():
+            print(f"error: file not found: {inp}", file=sys.stderr)
+            return 2
+    else:
+        inp = audio.write_wav(tmp / f"{args.signal}.wav", audio.signal(args.signal, args.seconds, 48000, -6.0, channels=2), 48000)
+    _, in_sr = audio.read_wav(inp)
+    args.srate = in_sr  # run and render at the input's rate, so nothing is resampled
+    installs = [sandbox.parse_install(s) for s in args.install]
+    fx = []
+    for j in map(Path, args.jsfx):
+        if not j.exists():
+            print(f"error: file not found: {j}", file=sys.stderr)
+            return 2
+        installs.append(sandbox.Install(j, "Effects/SandboxTarget"))
+        fx.append(f"JS:SandboxTarget/{j.name}")
+    fx += args.fx
+    out = Path(args.out).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    lua = runners.render_harness(lib_path=sandbox.LUA_DIR / "sandbox.lua", input_wav=inp, fx=fx,
+                                 params=parse_fx_params(args.param), out_wav=out, srate=in_sr, tail_ms=args.tail,
+                                 float_out=args.float)
+    rc = report([sandbox.run(config(args, lua, installs, "render", ", ".join(fx) or "dry", 120))], args.json)
+    if not out.exists():
+        print(f"error: no render at {out}", file=sys.stderr)
+        return 1
+    res = {"input": audio.analyze_file(inp), "output": audio.analyze_file(out)}
+    pictures(out, res["output"])
+    if args.reference:
+        a, _ = audio.read_wav(out)
+        b, _ = audio.read_wav(args.reference)
+        res["null_test"] = audio.null_test(a, b, args.threshold)
+        rc = rc or (0 if res["null_test"]["passed"] else 1)
+    print(json.dumps(res, indent=2))
+    return rc
 
 
 def parse_env(items: list[str]) -> dict[str, str]:
@@ -167,6 +282,8 @@ def main(argv: list[str] | None = None) -> int:
         return setup_env.setup(args.reaper_version, args.sha256, imgui=not args.no_imgui, apt=args.apt)
     if args.cmd == "doctor":
         return setup_env.doctor()
+    if args.cmd == "audio" and args.audio_cmd != "render":
+        return audio_main(args)
 
     lib = sandbox.LUA_DIR / "sandbox.lua"
     installs = [sandbox.parse_install(s) for s in args.install]
@@ -180,6 +297,9 @@ def main(argv: list[str] | None = None) -> int:
         if not f.exists():
             print(f"error: file not found: {f}", file=sys.stderr)
             return 2
+
+    if args.cmd == "audio":
+        return audio_main(args)
 
     if args.cmd == "jsfx":
         installs.append(sandbox.Install(f, "Effects/SandboxTarget"))

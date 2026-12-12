@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 
 # REAPER's main window, FX windows and scanning progress are not dialogs
-NOT_A_DIALOG = re.compile(r"REAPER v\d|unsaved project|^JS:|^FX:|^VST|^CLAP|^Actions$|^Scanning ")
+NOT_A_DIALOG = re.compile(r"REAPER v\d|unsaved project|^JS:|^FX:|^VST|^CLAP|^Actions$|^Scanning |^Render|^Rendering")
 # prompts that are always safe to accept
 AUTO_ACCEPT = ("portable installation", "audio device")
 # REAPER's evaluation reminder: it only accepts input after a short countdown

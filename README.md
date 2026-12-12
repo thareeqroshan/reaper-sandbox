@@ -56,6 +56,22 @@ Linux x86_64 only. REAPER runs on Linux natively; your scripts don't need to be 
 
 The action installs the system packages and caches REAPER between runs. Screenshots are uploaded as an artifact, so you can look at your plugin's UI from a pull request.
 
+## Audio: render, measure, compare
+
+Render audio through a JSFX or any REAPER FX in a headless REAPER, offline, and get the result as numbers, so a test or an agent can check what a plugin does to sound.
+
+```bash
+reaper-sandbox audio signal sine sine.wav --level -12             # sine, sweep, impulse, noise, pink, silence
+reaper-sandbox audio render --input sine.wav --jsfx my_fx.jsfx --param 0:0=6 \
+    --out out.wav --spectrogram out.png                             # JSON: input and output analysis
+reaper-sandbox audio render --input in.wav --jsfx my_fx.jsfx --out new.wav --reference golden.wav   # null test
+reaper-sandbox audio analyze out.wav                                # integrated LUFS, peak, true peak, RMS,
+                                                                    # clipping, silence, DC offset, dominant frequency
+reaper-sandbox audio null a.wav b.wav --threshold -90               # exit 1 if the residual is above -90 dBFS
+```
+
+`audio render` exits non-zero when a check fails or the null test doesn't pass. In Lua, `S.render("/abs/path/out.wav", {tail_ms = 500})` renders the current project's master mix. Pictures need `ffmpeg`.
+
 ## Recording a run
 
 Add `--record run.mp4` (or `.gif`, repeatable) to any command to record REAPER's virtual screen. In a script, `S.caption("text")` burns a caption into the video from that moment, `S.record_start()` trims the startup off, and `S.screen(name)` saves a full-screen PNG. Needs `ffmpeg`.
