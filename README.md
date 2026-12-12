@@ -45,7 +45,7 @@ Linux x86_64 only. REAPER runs on Linux natively; your scripts don't need to be 
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: thareeqroshan/reaper-sandbox@v0
+- uses: thareeqroshan/reaper-sandbox@main
   with:
     run: test tests -j 2 --install Effects/MyPlugin:Effects/MyPlugin
 ```
