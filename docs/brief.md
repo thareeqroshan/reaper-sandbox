@@ -40,14 +40,14 @@ No invented numbers, users, adopters or benchmarks. Every number in the README o
 
 Kept current by the engine side.
 
-Engine, in priority order (agreed with Thareeq 2026-12-12):
+Engine, in priority order (agreed with Thareeq 2026-12-12). Items 2 to 8 are owned by Astra (engine work included, on `astra/` branches). The live session and MCP server are being built by Claude (`claude/live-session`); don't duplicate them.
 - [x] Screen recording with captions, plus the session demo (PR #2).
 - [x] 1. Audio for agents: offline renders through REAPER, analysis (LUFS, peak, true peak, clipping, silence, DC), test signals, null tests, spectrogram/waveform PNGs (PR #7). Next capture: input and rendered WAVs plus a ReaEQ sweep with its measurements.
 - [ ] 2. Project state as JSON: tracks, FX and parameters, items, routing, tempo, markers.
 - [ ] 3. Isolation: reset and snapshot between steps, parallel instances, killing hung REAPER and stuck modal dialogs.
 - [ ] 4. Structured errors: JSFX compile errors, Lua tracebacks, console output, a screenshot on failure.
 - [ ] 5. An assertions library for Lua tests.
-- [ ] 6. Zero-setup install: `uvx reaper-sandbox`, a Docker image for macOS/Windows, SWS, ReaImGui and js_ReaScriptAPI installed automatically. Live session plus MCP server (`uvx reaper-sandbox mcp`) and one-step client config (Claude Code, Claude Desktop, Cursor, VS Code, Codex, Gemini CLI, Windsurf), SKILL.md, AGENTS.md snippet, MCP Registry `server.json` (Thareeq publishes). Work in progress on `claude/live-session`.
+- [ ] 6. Zero-setup install: `uvx reaper-sandbox`, a Docker image for macOS/Windows, SWS, ReaImGui and js_ReaScriptAPI installed automatically. SKILL.md, AGENTS.md snippet, MCP Registry `server.json` (Thareeq publishes). The live session, MCP server (`reaper-sandbox mcp`) and client config snippets come from Claude.
 - [ ] 7. Themes: load a `.ReaperTheme`/`.ReaperThemeZip`, screenshot arrange, mixer and FX windows, visual diffs against a baseline.
 - [ ] 8. Agent-readable docs: CLI, Lua API, MCP tools, recipes per surface (JSFX, ReaScript Lua/EEL/Python, actions, projects, rendering, themes, extensions, MIDI), troubleshooting.
 - [ ] Later: `init` scaffolding; a REAPER/Python version matrix, ruff, a changelog, a release workflow on tags (PyPI, ghcr, MCP Registry).
