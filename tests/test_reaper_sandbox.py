@@ -117,8 +117,11 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(cli.shard([1], 4), [[1]])
 
     def test_collect_tests(self):
-        self.assertEqual([p.name for p in cli.collect_tests([str(EX / "tests")])], ["t_gain.lua", "t_tracks.lua"])
-        self.assertEqual([p.name for p in cli.collect_tests([str(EX / "tests")], "track")], ["t_tracks.lua"])
+        with tempfile.TemporaryDirectory() as root:
+            for name in ("t_tracks.lua", "extra.lua", "t_gain.lua"):
+                (Path(root) / name).touch()
+            self.assertEqual([p.name for p in cli.collect_tests([root])], ["t_gain.lua", "t_tracks.lua"])
+            self.assertEqual([p.name for p in cli.collect_tests([root], "track")], ["t_tracks.lua"])
 
     def test_params_and_env(self):
         self.assertEqual(cli.parse_params(["0=6", "3=-1.5"]), [(0, 6.0), (3, -1.5)])
