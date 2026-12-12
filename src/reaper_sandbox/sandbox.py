@@ -332,6 +332,22 @@ def handle_dialogs(env, reaper_pid, wins, out: Path, state: dict, log) -> None:
         if act.kind == "type":
             xdotool(env, "windowactivate", "--sync", wid, "key", "ctrl+a", "type", "--clearmodifiers", "--delay", "10", act.text)
             time.sleep(0.1)
+        if dialogs.is_evaluation(title):
+            # Return does not always reach its "Still Evaluating" button: escalate while the window stays open
+            tries = state.setdefault("eval_tries", {})
+            n, last = tries.get(wid, (0, 0.0))
+            if time.monotonic() - last < 1.0:
+                continue
+            tries[wid] = (n + 1, time.monotonic())
+            if n % 3 == 0:
+                xdotool(env, "windowactivate", "--sync", wid, "key", "Return")
+            elif n % 3 == 1:
+                subprocess.run(["wmctrl", "-i", "-c", wid], env=env, capture_output=True, timeout=3)
+            else:
+                xdotool(env, "windowactivate", "--sync", wid, "key", "Escape")
+            if n == 0:
+                log(f"dialog '{title}': {act.note}")
+            continue
         xdotool(env, "windowactivate", "--sync", wid, "key", *act.keys)
         state["done"].add(wid)
         log(f"dialog '{title}': {act.note}")

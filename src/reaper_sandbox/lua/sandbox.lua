@@ -77,9 +77,24 @@ function S.record_start()
   S.sleep(0.15)
 end
 
+-- The evaluation reminder only takes input after a countdown; press its "Still Evaluating" button from here too.
+local function press_still_evaluating(dlg)
+  local btn = reaper.JS_Window_FindChild and reaper.JS_Window_FindChild(dlg, "Still Evaluating", true)
+  if btn and reaper.JS_Window_IsWindow(btn) then
+    local id = reaper.JS_Window_GetLong(btn, "ID")
+    if id and id > 0 then reaper.JS_WindowMessage_Send(dlg, "WM_COMMAND", math.floor(id), 0, 0, 0) end
+  end
+end
+
 function S.wait_ready(timeout)
   if not reaper.JS_Window_Find then S.sleep(6) return true end
-  return S.wait(function() return reaper.JS_Window_Find("About REAPER", false) == nil end, timeout or 12)
+  local t0 = reaper.time_precise()
+  return S.wait(function()
+    local dlg = reaper.JS_Window_Find("About REAPER", false)
+    if not dlg then return true end
+    if reaper.time_precise() - t0 > 5.5 then press_still_evaluating(dlg) end
+    return false
+  end, timeout or 15)
 end
 
 local capn = 0
