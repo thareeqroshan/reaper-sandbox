@@ -3,7 +3,8 @@ name: demo-gif
 # Records the broken-JSFX run on real REAPER as docs/media/broken-jsfx.gif and commits it to the branch.
 on:
   workflow_dispatch:
-  pull_request:
+  push:
+    branches-ignore: [main]
     paths:
       - tools/demo_gif.py
       - .github/workflows/demo-gif.yml
