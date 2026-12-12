@@ -14,6 +14,7 @@
 --   S.clear()                   delete every track in the project
 --   S.run(fn)                   run fn(S) as a coroutine inside REAPER's defer loop, then write the results
 --   S.env(name)                 read an environment variable passed with --env
+--   S.render(path, opts)        offline-render the project (master mix) to a WAV; opts: srate, channels, tail_ms, float
 -- Results go to $REAPER_SANDBOX_OUT/result.json, which the Python side reads.
 local S = {}
 local OUT = os.getenv("REAPER_SANDBOX_OUT") or reaper.GetResourcePath()
@@ -102,6 +103,27 @@ function S.caption(text)
   capn = capn + 1
   write_atomic(OUT .. SEP .. "captionreq_" .. capn .. ".txt", tostring(text or ""))
   S.log("caption", text)
+end
+
+function S.render(path, opts)
+  opts = opts or {}
+  local dir, name = path:match("^(.*)[/\\]([^/\\]+)%.[wW][aA][vV]$")
+  if not dir then error("S.render: path must be an absolute .wav path: " .. tostring(path)) end
+  reaper.GetSetProjectInfo_String(0, "RENDER_FILE", dir, true)
+  reaper.GetSetProjectInfo_String(0, "RENDER_PATTERN", name, true)
+  -- "evaw" + bit depth: 24-bit PCM, or 32-bit float with opts.float
+  reaper.GetSetProjectInfo_String(0, "RENDER_FORMAT", opts.float and "ZXZhdyAA" or "ZXZhdxgA", true)
+  reaper.GetSetProjectInfo(0, "RENDER_SETTINGS", 0, true)        -- master mix
+  reaper.GetSetProjectInfo(0, "RENDER_BOUNDSFLAG", 1, true)      -- entire project
+  reaper.GetSetProjectInfo(0, "RENDER_SRATE", opts.srate or 0, true)
+  reaper.GetSetProjectInfo(0, "RENDER_CHANNELS", opts.channels or 2, true)
+  reaper.GetSetProjectInfo(0, "RENDER_TAILFLAG", (opts.tail_ms or 0) > 0 and 0xFF or 0, true)
+  reaper.GetSetProjectInfo(0, "RENDER_TAILMS", opts.tail_ms or 0, true)
+  os.remove(path)
+  reaper.Main_OnCommand(42230, 0) -- File: Render project, using the most recent render settings, auto-close
+  local ok = S.wait(function() return reaper.file_exists(path) end, opts.timeout or 30)
+  S.log("render", path, ok and "ok" or "missing")
+  return ok
 end
 
 function S.new_track(name)

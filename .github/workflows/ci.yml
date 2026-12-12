@@ -13,7 +13,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq lua5.4 xvfb openbox xdotool wmctrl x11-utils imagemagick
+      - run: (sudo apt-get update -qq || true) && sudo apt-get install -y -qq lua5.4 xvfb openbox xdotool wmctrl x11-utils imagemagick
+      - run: python -m pip install -q numpy
       - run: python -m unittest discover -s tests -v
 
   real-reaper:
@@ -43,6 +44,22 @@ jobs:
             echo "expected a failure for a JSFX with a syntax error"; exit 1
           fi
           echo "broken JSFX correctly failed"
+      - name: Audio render through a JSFX (+6 dB on a -12 dBFS sine)
+        shell: bash
+        run: |
+          reaper-sandbox audio signal sine sine.wav --level -12 --seconds 2
+          reaper-sandbox audio render --input sine.wav --jsfx examples/jsfx/tiny_gain.jsfx --param 0:0=6 \
+            --out render/gain.wav --spectrogram render/gain-spectrogram.png | tee render.json
+          python - <<'PY'
+          import json, re
+          text = open("render.json").read()
+          res = json.loads(text[text.index("{\n"):])
+          peak = res["output"]["peak_dbfs"]
+          print("output peak", peak)
+          assert abs(peak - (-6.0)) < 0.1, peak
+          PY
+      - name: Dry render nulls against its input
+        run: reaper-sandbox audio render --input sine.wav --out render/dry.wav --reference sine.wav --threshold -90
       - uses: actions/upload-artifact@v4
         if: always()
         with:

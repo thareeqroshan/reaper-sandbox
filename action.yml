@@ -23,8 +23,9 @@ runs:
     - name: System packages
       shell: bash
       run: |
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq xvfb openbox xdotool wmctrl x11-utils imagemagick >/dev/null
+        # a third-party apt source can fail on hosted runners; the packages come from Ubuntu's own mirrors
+        for i in 1 2 3; do sudo apt-get update -qq && break || sleep 5; done || true
+        for i in 1 2 3; do sudo apt-get install -y -qq xvfb openbox xdotool wmctrl x11-utils imagemagick >/dev/null && break || sleep 5; done
     - uses: actions/setup-python@v5
       with:
         python-version: "3.12"

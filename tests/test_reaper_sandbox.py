@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from reaper_sandbox import cli, dialogs, runners, sandbox, setup_env  # noqa: E402
+from reaper_sandbox import audio, cli, dialogs, runners, sandbox, setup_env  # noqa: E402
 
 FAKE = ROOT / "tests" / "fake_reaper"
 EX = ROOT / "examples"
@@ -187,6 +187,34 @@ class TestGeneratedLua(unittest.TestCase):
         self.assertEqual(runners.lua_long_string("a]]b"), "[=[a]]b]=]")
 
 
+class TestAudio(unittest.TestCase):
+    def test_sine_loudness_and_peaks(self):
+        r = audio.analyze(audio.signal("sine", 3, 48000, -20, 1000), 48000)
+        self.assertAlmostEqual(r["integrated_lufs"], -23.0, delta=0.1)
+        self.assertAlmostEqual(r["peak_dbfs"], -20.0, delta=0.01)
+        self.assertEqual(r["dominant_hz"], 1000.0)
+        self.assertFalse(r["silent"])
+
+    def test_silence_and_clipping(self):
+        self.assertTrue(audio.analyze(audio.signal("silence", 1), 48000)["silent"])
+        self.assertGreater(audio.analyze(audio.signal("sine", 1, level_db=3), 48000)["clipped_samples"], 0)
+
+    def test_wav_roundtrip_and_null(self):
+        x = audio.signal("noise", 0.5, 44100, -6, channels=2)
+        with tempfile.TemporaryDirectory() as d:
+            for bits, floor in ((16, -80), (24, -130), (32, -140)):
+                p = audio.write_wav(Path(d) / f"{bits}.wav", x, 44100, bits)
+                y, sr = audio.read_wav(p)
+                self.assertEqual((sr, y.shape), (44100, x.shape))
+                self.assertTrue(audio.null_test(x, y, floor)["passed"], bits)
+        self.assertFalse(audio.null_test(x, x * 0.5)["passed"])
+
+    def test_signals(self):
+        for kind in ("sine", "sweep", "impulse", "noise", "pink"):
+            x = audio.signal(kind, 0.2, 48000, -6)
+            self.assertAlmostEqual(float(abs(x).max()), 10 ** (-6 / 20), places=3, msg=kind)
+
+
 @unittest.skipUnless(HAVE_E2E, "needs Xvfb, wmctrl and lua5.4")
 class TestEndToEnd(unittest.TestCase):
     def run_cli(self, *args: str) -> tuple[int, str, dict]:
@@ -210,6 +238,14 @@ class TestEndToEnd(unittest.TestCase):
             self.assertEqual(rc, 0, out)
             self.assertIn("2 caption(s)", out)
             self.assertTrue(video.exists() and video.stat().st_size > 0, out)
+
+    def test_audio_render_passthrough_nulls(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = audio.write_wav(Path(d) / "in.wav", audio.signal("sweep", 0.5, 48000), 48000)
+            out = Path(d) / "out.wav"
+            rc, text, _ = self.run_cli("audio", "render", "--input", str(src), "--out", str(out), "--reference", str(src))
+            self.assertEqual(rc, 0, text)
+            self.assertIn('"passed": true', text)
 
     def test_jsfx_mode(self):
         rc, out, data = self.run_cli("jsfx", str(EX / "jsfx" / "tiny_gain.jsfx"), "--param", "0=6")
