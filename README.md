@@ -1,8 +1,8 @@
 # reaper-sandbox
 
-**Run code in a fresh copy of REAPER. Get checks, screenshots and a process exit code.**
+**Automate REAPER from your editor, terminal or CI.**
 
-[First run](#quick-start) · [GitHub Actions](#on-github-actions) · [Coding agents](#for-ai-coding-agents) · [Lua tests](#writing-tests) · [How it works](#how-it-works)
+[First run](#quick-start) · [GitHub Actions](#on-github-actions) · [Editor setup](#for-ai-coding-agents) · [Lua tests](#writing-tests) · [How it works](#how-it-works)
 
 ![A script builds a session, writes MIDI, sweeps ReaEQ and plays the mix in REAPER](docs/media/session.gif)
 
@@ -20,10 +20,10 @@ python3 -m venv .venv &&
 python -m pip install . &&
 reaper-sandbox setup --apt &&
 reaper-sandbox doctor &&
-reaper-sandbox jsfx examples/jsfx/tiny_gain.jsfx --param 0=6 --shot tiny_gain
+reaper-sandbox script examples/demos/session.lua --screen 1280x720x24
 ```
 
-Open `shots/tiny_gain.png` to see the gain control. Try the [track creation script](examples/scripts/make_tracks.lua) and the [example tests](examples/tests) in the same shell.
+Open `shots/demo_session.png` to see the six-track mix. Try the [track creation script](examples/scripts/make_tracks.lua) and the [example tests](examples/tests) in the same shell.
 
 ```bash
 reaper-sandbox reascript examples/scripts/make_tracks.lua
@@ -99,13 +99,22 @@ jobs:
 
 ## For AI coding agents
 
-In Claude Code, Cursor, VS Code, Codex or Gemini CLI, enable terminal access in the Linux checkout from [Quick start](#quick-start). Paste this request into the client. It runs the CLI directly. [Native MCP setup is tracked separately](https://github.com/thareeqroshan/reaper-sandbox/issues/5).
+**[MCP preview](https://github.com/thareeqroshan/reaper-sandbox/pull/16)** · [Connect an editor](https://github.com/thareeqroshan/reaper-sandbox/blob/0768bc47c9940a39981da93e19b7926856abc610/docs/editor.md)
+
+With the preview server connected, paste this into a new chat.
+
+> Use build_session. Show me the mixer screenshot and tell me which checks passed.
+
+For a custom task, ask for Lua. Review it before approving a run. Each call starts a fresh REAPER project, but scripts can access your files.
+
+> Use run_lua to create tracks named Rain, Wind and Thunder. Pan Wind left, check the track count and show me the arrangement. Wait for my approval before running the Lua.
+
+If your editor has terminal access, you can also use the [Quick start](#quick-start) checkout directly.
 
 ```text
 From the reaper-sandbox repository root, run
-.venv/bin/reaper-sandbox jsfx examples/jsfx/tiny_gain.jsfx --param 0=6 --shot tiny_gain
-Report the actual checks and exit code. Show shots/tiny_gain.png if available.
-Do not edit files or change the tests.
+.venv/bin/reaper-sandbox script examples/demos/session.lua --screen 1280x720x24
+Report the actual checks and exit code. Show shots/demo_session.png if available.
 ```
 
 For repeated work, add these instructions to your project's `AGENTS.md` or `CLAUDE.md` after installing the CLI in its environment.
