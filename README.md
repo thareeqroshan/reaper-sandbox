@@ -17,6 +17,10 @@ $ reaper-sandbox jsfx Effects/MyPlugin/my_plugin.jsfx --param 0=6 --shot ui
 [summary] 4 passed, 0 failed
 ```
 
+A JSFX with a syntax error in `@sample`, run on real REAPER 7.86 in this repo's CI. REAPER still loads it and lists its slider; the run fails because `@sample` never ran, and the window screenshot shows the error. The GIF is recorded by the [`demo-gif`](.github/workflows/demo-gif.yml) workflow.
+
+![reaper-sandbox catching a broken JSFX on real REAPER](docs/media/broken-jsfx.gif)
+
 It was built to test the [Maker plugins](https://github.com/thareeqroshan/ReaperStuff) (seven JSFX and their companion scripts) and grew into a general tool.
 
 ## What it checks
