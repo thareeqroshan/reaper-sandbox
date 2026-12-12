@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reaper-sandbox"
+version = "0.1.0"
+description = "Run REAPER scripts, JSFX and test suites in a throwaway headless REAPER, locally or in CI"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Thareeq Roshan" }]
+keywords = ["reaper", "reascript", "jsfx", "testing", "ci", "audio"]
+classifiers = ["Operating System :: POSIX :: Linux", "Topic :: Multimedia :: Sound/Audio", "Topic :: Software Development :: Testing"]
+
+[project.urls]
+Homepage = "https://github.com/thareeqroshan/reaper-sandbox"
+
+[project.scripts]
+reaper-sandbox = "reaper_sandbox.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+reaper_sandbox = ["lua/*.lua"]

@@ -1,0 +1,141 @@
+-- reaper-sandbox helper library, loaded inside the sandboxed REAPER before your harness runs.
+--
+-- Everything a test needs lives on the table S:
+--   S.check(name, ok, detail)   record a pass/fail check (returns ok)
+--   S.log(...)                  add a line to the run log
+--   S.sleep(seconds)            wait while REAPER keeps running (only inside S.run)
+--   S.wait(fn, timeout)         wait until fn() is true (returns false on timeout)
+--   S.shot(name, title)         screenshot the newest REAPER window, or one whose title contains `title`
+--   S.new_track(name)           append a track and return it
+--   S.clear()                   delete every track in the project
+--   S.run(fn)                   run fn(S) as a coroutine inside REAPER's defer loop, then write the results
+--   S.env(name)                 read an environment variable passed with --env
+-- Results go to $REAPER_SANDBOX_OUT/result.json, which the Python side reads.
+local S = {}
+local OUT = os.getenv("REAPER_SANDBOX_OUT") or reaper.GetResourcePath()
+local SEP = package.config:sub(1, 1)
+S.OUT = OUT
+S.checks, S.logs = {}, {}
+
+function S.env(name) return os.getenv(name) end
+
+function S.log(...)
+  local t = {}
+  for i = 1, select("#", ...) do t[#t + 1] = tostring(select(i, ...)) end
+  S.logs[#S.logs + 1] = table.concat(t, " ")
+end
+
+function S.check(name, ok, detail)
+  S.checks[#S.checks + 1] = { name = name, ok = not not ok, detail = detail ~= nil and tostring(detail) or "" }
+  return ok
+end
+
+function S.sleep(s)
+  local t = reaper.time_precise() + s
+  repeat coroutine.yield() until reaper.time_precise() >= t
+end
+
+function S.wait(fn, timeout)
+  local t = reaper.time_precise() + (timeout or 5)
+  repeat
+    if fn() then return true end
+    coroutine.yield()
+  until reaper.time_precise() >= t
+  return false
+end
+
+local function write_atomic(path, text)
+  local f = assert(io.open(path .. ".tmp", "w"))
+  f:write(text)
+  f:close()
+  os.rename(path .. ".tmp", path)
+end
+
+-- Screenshots are taken by the Python side (it owns the X display): we write a request file and wait for the ack.
+local shotn = 0
+function S.shot(name, title)
+  shotn = shotn + 1
+  local req = OUT .. SEP .. "shotreq_" .. shotn .. ".txt"
+  write_atomic(req, name .. "\n" .. (title or "*") .. "\n")
+  local ack = OUT .. SEP .. "shotack_" .. shotn .. ".txt"
+  S.wait(function() return reaper.file_exists(ack) end, 10)
+  local a = io.open(ack)
+  local s = a and a:read("l") or "no ack"
+  if a then a:close() end
+  S.log("shot", name, s)
+  return s
+end
+
+function S.new_track(name)
+  local n = reaper.CountTracks(0)
+  reaper.InsertTrackAtIndex(n, true)
+  local tr = reaper.GetTrack(0, n)
+  reaper.GetSetMediaTrackInfo_String(tr, "P_NAME", name or "test", true)
+  return tr
+end
+
+function S.clear()
+  for i = reaper.CountTracks(0) - 1, 0, -1 do reaper.DeleteTrack(reaper.GetTrack(0, i)) end
+end
+
+-- minimal JSON encoder for the results file
+local function enc(v)
+  local t = type(v)
+  if t == "table" then
+    if #v > 0 or next(v) == nil then
+      local p = {}
+      for i, x in ipairs(v) do p[i] = enc(x) end
+      return "[" .. table.concat(p, ",") .. "]"
+    end
+    local p = {}
+    for k, x in pairs(v) do p[#p + 1] = enc(tostring(k)) .. ":" .. enc(x) end
+    return "{" .. table.concat(p, ",") .. "}"
+  elseif t == "string" then
+    return '"' .. v:gsub('[%c"\\]', function(c) return string.format("\\u%04x", c:byte()) end) .. '"'
+  elseif t == "boolean" then
+    return tostring(v)
+  elseif t == "number" then
+    return (v ~= v or v == math.huge or v == -math.huge) and "null" or string.format("%.10g", v)
+  end
+  return "null"
+end
+S._enc = enc
+
+function S.finish()
+  write_atomic(OUT .. SEP .. "result.json", enc({ checks = S.checks, log = S.logs }))
+end
+
+-- Start audio (Dummy Audio) and log what is available, so every run's log says what it ran on.
+function S.boot()
+  if reaper.Audio_IsRunning() == 0 then reaper.Audio_Init() end
+  S.wait(function() return reaper.Audio_IsRunning() == 1 end, 5)
+  S.log("reaper", reaper.GetAppVersion(), "audio", reaper.Audio_IsRunning(),
+    "js_api", reaper.JS_Window_Find ~= nil, "imgui", reaper.ImGui_CreateContext ~= nil)
+end
+
+-- Run fn(S) inside REAPER's defer loop. Errors become a failed "runner" check instead of a hang.
+-- The original reaper.defer is kept in S.defer so harnesses that patch reaper.defer still finish.
+S.defer = reaper.defer
+function S.run(fn)
+  local co = coroutine.create(function()
+    S.sleep(0.4)
+    S.boot()
+    fn(S)
+  end)
+  local function step()
+    local ok, err = coroutine.resume(co)
+    if not ok then
+      S.check("runner", false, tostring(err) .. "\n" .. debug.traceback(co))
+      S.finish()
+      return
+    end
+    if coroutine.status(co) == "dead" then
+      S.finish()
+      return
+    end
+    S.defer(step)
+  end
+  S.defer(step)
+end
+
+return S

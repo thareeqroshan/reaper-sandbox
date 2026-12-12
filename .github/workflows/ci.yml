@@ -1,0 +1,51 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq lua5.4 xvfb openbox xdotool wmctrl x11-utils imagemagick
+      - run: python -m unittest discover -s tests -v
+
+  real-reaper:
+    # the same checks against real REAPER, through the GitHub Action this repo ships
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Example test suite (two REAPER instances)
+        uses: ./
+        with:
+          run: test examples/tests -j 2 --install examples/jsfx:Effects/tiny --env EXAMPLES=${{ github.workspace }}/examples
+          shots-artifact: ""
+      - name: JSFX smoke test with a screenshot
+        uses: ./
+        with:
+          run: jsfx examples/jsfx/tiny_gain.jsfx --param 0=6 --shot tiny_gain
+          shots-artifact: shots-jsfx
+      - name: ReaScript run
+        uses: ./
+        with:
+          run: reascript examples/scripts/make_tracks.lua
+          shots-artifact: ""
+      - name: A broken JSFX must fail
+        shell: bash
+        run: |
+          if reaper-sandbox jsfx tests/fixtures/broken_compile.jsfx --shot broken; then
+            echo "expected a failure for a JSFX with a syntax error"; exit 1
+          fi
+          echo "broken JSFX correctly failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-broken
+          path: shots
+          if-no-files-found: ignore

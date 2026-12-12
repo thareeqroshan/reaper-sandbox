@@ -1,0 +1,54 @@
+name: reaper-sandbox
+description: Run REAPER scripts, JSFX and test suites in a headless REAPER on GitHub Actions
+author: Thareeq Roshan
+branding:
+  icon: check-circle
+  color: green
+inputs:
+  run:
+    description: "Arguments for reaper-sandbox, e.g. `test tests -j 2` or `jsfx Effects/My/fx.jsfx --shot ui`"
+    required: true
+  reaper-version:
+    description: REAPER build to use (the default is pinned and checksum-verified)
+    default: "786"
+  reaper-sha256:
+    description: SHA-256 of a non-default REAPER build
+    default: ""
+  shots-artifact:
+    description: Name of the artifact that collects screenshots (empty to skip)
+    default: reaper-sandbox-shots
+runs:
+  using: composite
+  steps:
+    - name: System packages
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq xvfb openbox xdotool wmctrl x11-utils imagemagick >/dev/null
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Cache REAPER
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/reaper-sandbox
+        key: reaper-sandbox-${{ runner.os }}-${{ inputs.reaper-version }}-v1
+    - name: Install reaper-sandbox and REAPER
+      shell: bash
+      run: |
+        python -m pip install -q "${{ github.action_path }}"
+        if [ -n "${{ inputs.reaper-sha256 }}" ]; then
+          reaper-sandbox setup --reaper-version "${{ inputs.reaper-version }}" --sha256 "${{ inputs.reaper-sha256 }}"
+        else
+          reaper-sandbox setup --reaper-version "${{ inputs.reaper-version }}"
+        fi
+    - name: Run
+      shell: bash
+      run: reaper-sandbox ${{ inputs.run }}
+    - name: Upload screenshots
+      if: always() && inputs.shots-artifact != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.shots-artifact }}
+        path: shots
+        if-no-files-found: ignore

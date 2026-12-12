@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Fake REAPER for reaper-sandbox's own tests: runs Scripts/__startup.lua under lua5.4 with a mocked API.
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+export FAKE_REAPER_RES="$PWD"
+exec lua5.4 "$here/mock_reaper.lua"

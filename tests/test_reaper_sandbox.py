@@ -1,0 +1,225 @@
+"""Tests for reaper-sandbox that run without REAPER.
+
+Unit tests cover the pure parts. The end-to-end tests run the real orchestration (Xvfb, the generated harnesses,
+the Lua helper library, the suite runner, result collection) against tests/fake_reaper, a small Lua stand-in for
+REAPER's API. They are skipped when Xvfb or lua5.4 is missing. CI also runs the examples against real REAPER.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from reaper_sandbox import cli, dialogs, runners, sandbox, setup_env  # noqa: E402
+
+FAKE = ROOT / "tests" / "fake_reaper"
+EX = ROOT / "examples"
+HAVE_LUAC = shutil.which("luac5.4") is not None
+HAVE_E2E = all(shutil.which(t) for t in ("Xvfb", "lua5.4", "wmctrl"))
+
+
+def luac_ok(code: str) -> tuple[bool, str]:
+    with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False) as f:
+        f.write(code)
+    res = subprocess.run(["luac5.4", "-p", f.name], capture_output=True, text=True)
+    Path(f.name).unlink()
+    return res.returncode == 0, res.stderr
+
+
+class TestDialogs(unittest.TestCase):
+    def test_main_and_fx_windows_are_skipped(self):
+        for t in ("REAPER v7.24 - [unsaved project]", "JS: Tiny Gain", "FX: Track 1", "Scanning plug-ins"):
+            self.assertEqual(dialogs.decide(t, 99, None).kind, "skip", t)
+
+    def test_evaluation_reminder_waits_for_countdown(self):
+        self.assertEqual(dialogs.decide("About REAPER", 1.0, None).kind, "wait")
+        self.assertEqual(dialogs.decide("About REAPER", 6.0, None).keys, ("Return",))
+
+    def test_answers(self):
+        self.assertEqual(dialogs.decide("Rename", 0, "button:cancel").keys, ("Escape",))
+        self.assertEqual(dialogs.decide("Rename", 0, "button:ok").keys, ("Return",))
+        a = dialogs.decide("Rename", 0, "Kick_01")
+        self.assertEqual((a.kind, a.text), ("type", "Kick_01"))
+
+    def test_unanswered_dialog_gets_escape_after_grace(self):
+        self.assertEqual(dialogs.decide("Script error", 2, None).kind, "wait")
+        self.assertEqual(dialogs.decide("Script error", 9, None).keys, ("Escape",))
+
+    def test_known_safe_prompt_is_accepted(self):
+        self.assertEqual(dialogs.decide("Portable installation", 0, None).keys, ("Return",))
+
+    def test_parse_answers(self):
+        self.assertEqual(dialogs.parse_answers("Rename\tKick\nbad line\n\tx\n"), [("Rename", "Kick")])
+
+
+class TestHelpers(unittest.TestCase):
+    def test_parse_install(self):
+        i = sandbox.parse_install("Effects/My Plugin:Effects/tRoshan/My Plugin/")
+        self.assertEqual((str(i.src), i.dest), ("Effects/My Plugin", "Effects/tRoshan/My Plugin"))
+        self.assertEqual(sandbox.parse_install("a.jsfx").dest, "")
+
+    def test_default_dest(self):
+        self.assertEqual(sandbox.default_dest(EX / "jsfx"), "Effects/jsfx")
+        self.assertEqual(sandbox.default_dest(EX / "scripts" / "make_tracks.lua"), "Scripts/Sandbox")
+        self.assertEqual(sandbox.default_dest(EX / "jsfx" / "tiny_gain.jsfx"), "Effects/Sandbox")
+
+    def test_reaper_ini_uses_dummy_audio(self):
+        ini = sandbox.reaper_ini(48000, 256, now=1)
+        for line in ("linux_audio_mode=2", "audiocloseinactive=0", "dummy_srate=48000", "dummy_blocksize=256", "verchk=0"):
+            self.assertIn(line, ini)
+
+    def test_slider_count(self):
+        self.assertEqual(sandbox.jsfx_slider_count(EX / "jsfx" / "tiny_gain.jsfx"), 2)
+
+    def test_gfx_width(self):
+        self.assertEqual(sandbox.jsfx_gfx_width(EX / "jsfx" / "tiny_gain.jsfx"), 320)
+        self.assertEqual(sandbox.jsfx_gfx_width(EX / "scripts" / "make_tracks.lua"), 0)
+
+    def test_shard_round_robin(self):
+        self.assertEqual(cli.shard([1, 2, 3, 4, 5], 2), [[1, 3, 5], [2, 4]])
+        self.assertEqual(cli.shard([1], 4), [[1]])
+
+    def test_collect_tests(self):
+        self.assertEqual([p.name for p in cli.collect_tests([str(EX / "tests")])], ["t_gain.lua", "t_tracks.lua"])
+        self.assertEqual([p.name for p in cli.collect_tests([str(EX / "tests")], "track")], ["t_tracks.lua"])
+
+    def test_params_and_env(self):
+        self.assertEqual(cli.parse_params(["0=6", "3=-1.5"]), [(0, 6.0), (3, -1.5)])
+        self.assertEqual(cli.parse_env(["A=b=c"]), {"A": "b=c"})
+        with self.assertRaises(SystemExit):
+            cli.parse_params(["6"])
+
+    def test_copy_install_brings_imports_and_scripts(self):
+        with tempfile.TemporaryDirectory() as d:
+            pkg = Path(d) / "src" / "My FX"
+            pkg.mkdir(parents=True)
+            (pkg / "fx.jsfx").write_text("desc:x\n")
+            (pkg / "kit.jsfx-inc").write_text("@init\n")
+            (pkg / "helper.lua").write_text("-- x\n")
+            app = Path(d) / "app"
+            sandbox.copy_install(app, sandbox.Install(pkg / "fx.jsfx", "Effects/T"))
+            self.assertTrue((app / "Effects/T/kit.jsfx-inc").exists())
+            written = sandbox.copy_install(app, sandbox.Install(pkg, ""))
+            self.assertEqual(written, ["Effects/My FX", "Scripts/My FX"])
+            self.assertTrue((app / "Scripts/My FX/helper.lua").exists())
+            self.assertFalse((app / "Scripts/My FX/fx.jsfx").exists())
+
+
+class TestFetch(unittest.TestCase):
+    def test_checksum_verified(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "blob"
+            src.write_bytes(b"reaper")
+            good = hashlib.sha256(b"reaper").hexdigest()
+            setup_env.fetch(src.as_uri(), Path(d) / "out" / "ok", good)
+            self.assertEqual((Path(d) / "out" / "ok").read_bytes(), b"reaper")
+            with self.assertRaises(ValueError):
+                setup_env.fetch(src.as_uri(), Path(d) / "out" / "bad", "0" * 64)
+            self.assertFalse((Path(d) / "out" / "bad").exists())
+            self.assertEqual([p.name for p in (Path(d) / "out").iterdir()], ["ok"])  # no temp files left
+
+    def test_reaper_url(self):
+        self.assertEqual(setup_env.reaper_url("786"), "https://www.reaper.fm/files/7.x/reaper786_linux_x86_64.tar.xz")
+
+
+@unittest.skipUnless(HAVE_LUAC, "luac5.4 not installed")
+class TestGeneratedLua(unittest.TestCase):
+    lib = sandbox.LUA_DIR / "sandbox.lua"
+    odd = Path("/tmp/odd ]] path/with ]=] brackets.lua")  # must not break the long strings
+
+    def test_library_and_suite_compile(self):
+        for f in ("sandbox.lua", "suite.lua"):
+            ok, err = luac_ok((sandbox.LUA_DIR / f).read_text())
+            self.assertTrue(ok, err)
+
+    def test_harnesses_compile(self):
+        cases = [
+            runners.jsfx_harness(lib_path=self.lib, jsfx_name='a"b.jsfx', params=[(0, 1.5)], duration=0.5,
+                                 shot_name="ui", eval_lua=self.odd, gfx_width=320),
+            runners.jsfx_harness(lib_path=self.lib, jsfx_name="x.jsfx", params=[], duration=0.1),
+            runners.reascript_harness(lib_path=self.lib, script_path=self.odd, setup_path=self.odd, wait_sec=1,
+                                      shot_name="gui", shot_title="My Window"),
+            runners.script_harness(lib_path=self.lib, script_path=self.odd),
+            runners.suite_harness(suite_lua=sandbox.LUA_DIR / "suite.lua"),
+        ]
+        for code in cases:
+            ok, err = luac_ok(code)
+            self.assertTrue(ok, err + "\n" + code)
+
+    def test_long_string_escapes(self):
+        self.assertEqual(runners.lua_long_string("a]]b"), "[=[a]]b]=]")
+
+
+@unittest.skipUnless(HAVE_E2E, "needs Xvfb, wmctrl and lua5.4")
+class TestEndToEnd(unittest.TestCase):
+    def run_cli(self, *args: str) -> tuple[int, str, dict]:
+        with tempfile.TemporaryDirectory() as d:
+            out_json = Path(d) / "r.json"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli.main([*args, "--reaper-dir", str(FAKE), "--plugins-dir", "/nonexistent",
+                               "--shots-dir", str(Path(d) / "shots"), "--json", str(out_json), "--timeout", "30"])
+            data = json.loads(out_json.read_text()) if out_json.exists() else {}
+        return rc, buf.getvalue(), data
+
+    def test_jsfx_mode(self):
+        rc, out, data = self.run_cli("jsfx", str(EX / "jsfx" / "tiny_gain.jsfx"), "--param", "0=6")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("0:Gain (dB)=6", out)
+        self.assertIn("1:Invert=0", out)
+        self.assertIn("PASS JSFX exposes its 2 slider(s)", out)
+
+    def test_reascript_mode_catches_errors(self):
+        with tempfile.TemporaryDirectory() as d:
+            bad = Path(d) / "bad.lua"
+            bad.write_text("reaper.defer(function() error('boom in defer') end)\n")
+            rc, out, _ = self.run_cli("reascript", str(bad), "--wait", "0.3")
+            self.assertEqual(rc, 1, out)
+            self.assertIn("boom in defer", out)
+
+    def test_suite_runs_sharded_with_installs_and_env(self):
+        rc, out, data = self.run_cli("test", str(EX / "tests"), "-j", "2", "--install", f"{EX / 'jsfx'}:Effects/tiny",
+                                     "--env", f"EXAMPLES={EX}")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((data["passed"], data["failed"], len(data["runs"])), (6, 0, 2))
+
+    def test_failing_and_crashing_tests_are_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "t_fail.lua").write_text("return function(S) S.check('one is two', 1 == 2, 'nope') end\n")
+            (Path(d) / "t_crash.lua").write_text("return function(S) S.sleep(0.1); error('kaboom') end\n")
+            (Path(d) / "t_notfn.lua").write_text("return 42\n")
+            rc, out, data = self.run_cli("test", d)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("FAIL t_fail: one is two", out)
+            self.assertIn("kaboom", out)
+            self.assertIn("FAIL t_notfn: returns function(S)", out)
+
+    def test_custom_harness_returning_function(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = Path(d) / "h.lua"
+            h.write_text("local S = ...\nreturn function(S) S.sleep(0.2); S.check('slept', reaper.time_precise() > 0.2) end\n")
+            rc, out, _ = self.run_cli("script", str(h))
+            self.assertEqual(rc, 0, out)
+
+    def test_hung_run_times_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = Path(d) / "h.lua"
+            h.write_text("local S = ...\nlocal function spin() S.defer(spin) end\nspin()\n")  # never finishes
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = cli.main(["script", str(h), "--reaper-dir", str(FAKE), "--plugins-dir", "/x", "--timeout", "3"])
+            self.assertEqual(rc, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

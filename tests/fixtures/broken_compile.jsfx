@@ -1,0 +1,11 @@
+desc:Broken on purpose (reaper-sandbox fixture)
+slider1:0<0,1,0.01>Amount
+
+@init
+x = 1;
+
+@sample
+spl0 = spl0 * (x +;   // syntax error: REAPER still loads the sliders but the UI only shows the error
+
+@gfx 400 200
+gfx_x = 10; gfx_y = 10; gfx_drawstr("should never draw");

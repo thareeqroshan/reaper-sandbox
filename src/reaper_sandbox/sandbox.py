@@ -1,0 +1,365 @@
+"""Run one throwaway REAPER instance on its own virtual display and collect the results.
+
+Each run gets a fresh portable REAPER copied into a temp folder, its own Xvfb display and window manager, Dummy Audio,
+the cached native extensions, and whatever you asked to install. REAPER runs the generated __startup.lua; the Lua
+side writes result.json; this side answers dialogs and takes screenshots while it waits.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import dialogs
+
+LUA_DIR = Path(__file__).parent / "lua"
+
+
+@dataclass
+class Install:
+    """Copy `src` (file or folder) into the REAPER resource folder at `dest` (e.g. Effects/MyPlugin)."""
+
+    src: Path
+    dest: str
+
+
+@dataclass
+class RunConfig:
+    reaper_dir: Path
+    plugins_dir: Path
+    startup_lua: str
+    installs: list[Install] = field(default_factory=list)
+    license_path: Path | None = None
+    sample_rate: int = 44100
+    block_size: int = 1024
+    timeout: float = 90
+    screen: str = "1280x900x24"
+    shots_dir: Path | None = None
+    sheet_name: str = ""
+    keep: bool = False
+    env: dict[str, str] = field(default_factory=dict)
+    tag: str = "sandbox"
+    label: str = ""
+    answers: Path | None = None
+
+
+def parse_install(spec: str) -> Install:
+    """SRC[:DEST]. Without DEST: .jsfx/.jsfx-inc files go to Effects/Sandbox, .lua to Scripts/Sandbox,
+    a folder to Effects/<folder name> (and Scripts/<folder name> for its .lua files)."""
+    if ":" in spec and not re.match(r"^[A-Za-z]:[\\/]", spec):
+        src, dest = spec.split(":", 1)
+    else:
+        src, dest = spec, ""
+    return Install(Path(src), dest.strip("/\\"))
+
+
+def default_dest(path: Path) -> str:
+    if path.is_dir():
+        return f"Effects/{path.name}"
+    if path.suffix == ".lua":
+        return "Scripts/Sandbox"
+    return "Effects/Sandbox"
+
+
+def reaper_ini(sample_rate: int, block_size: int, now: int | None = None) -> str:
+    """Settings for a quiet headless REAPER: Dummy Audio that keeps running unfocused, no update check, no plugin scan."""
+    now = int(time.time()) if now is None else now
+    return "\n".join(
+        [
+            "[REAPER]",
+            "mixwnd_vis=0",
+            "wnd_x=40",
+            "wnd_y=40",
+            "wnd_w=1280",
+            "wnd_h=820",
+            "wnd_state=0",
+            "vstpath=",
+            "clap_path_linux=",
+            "lv2path_linux=;",
+            "verchk=0",
+            "audiocloseinactive=0",
+            "linux_audio_mode=2",
+            f"linux_audio_srate={sample_rate}",
+            f"linux_audio_bsize={block_size}",
+            "[audioconfig]",
+            "mode=4",
+            f"dummy_srate={sample_rate}",
+            f"dummy_blocksize={block_size}",
+            "[verchk]",
+            f"lastt={now}",
+            "",
+        ]
+    )
+
+
+def jsfx_gfx_width(path: Path) -> int:
+    """Width the JSFX asks for on its `@gfx W H` line (0 if it has no UI)."""
+    try:
+        m = re.search(r"^@gfx\s+(\d+)", path.read_text(encoding="utf-8", errors="replace"), re.M)
+    except OSError:
+        return 0
+    return int(m.group(1)) if m else 0
+
+
+def jsfx_slider_count(path: Path) -> int:
+    """Number of `sliderN:` lines the JSFX declares."""
+    try:
+        return len(re.findall(r"^slider\d+:", path.read_text(encoding="utf-8", errors="replace"), re.M))
+    except OSError:
+        return 0
+
+
+def copy_install(app: Path, inst: Install) -> list[str]:
+    """Copy one install into the REAPER resource folder. Returns the destinations written."""
+    src = inst.src.resolve()
+    dest = inst.dest or default_dest(src)
+    written = []
+    if src.is_dir():
+        target = app / dest
+        shutil.copytree(src, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        written.append(dest)
+        # a package folder's scripts also go where ReaScripts live, like ReaPack does for mixed packages
+        if dest.startswith("Effects/") and any(src.rglob("*.lua")):
+            sc = app / "Scripts" / dest[len("Effects/"):]
+            shutil.copytree(src, sc, dirs_exist_ok=True,
+                            ignore=lambda d, names: [n for n in names if not (n.endswith(".lua") or (Path(d) / n).is_dir())])
+            written.append(f"Scripts/{dest[len('Effects/'):]}")
+    else:
+        target = app / dest
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, target / src.name)
+        written.append(f"{dest}/{src.name}")
+        if src.suffix == ".jsfx":
+            # imports next to it travel with it, as ReaPack installs them side by side
+            for inc in src.parent.glob("*.jsfx-inc"):
+                shutil.copy2(inc, target / inc.name)
+    return written
+
+
+def start_xvfb(screen: str) -> tuple[subprocess.Popen, str]:
+    """Start Xvfb on a free display; it reports the display number through a pipe."""
+    r_fd, w_fd = os.pipe()
+    proc = subprocess.Popen(
+        ["Xvfb", "-displayfd", str(w_fd), "-screen", "0", screen, "-nolisten", "tcp"],
+        pass_fds=(w_fd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    os.close(w_fd)
+    data = b""
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and b"\n" not in data:
+        chunk = os.read(r_fd, 64)
+        if not chunk:
+            break
+        data += chunk
+    os.close(r_fd)
+    disp = data.decode().strip()
+    if not disp:
+        proc.kill()
+        raise RuntimeError("Xvfb did not report a display number")
+    return proc, f":{disp}"
+
+
+def list_windows(env: dict[str, str]) -> list[tuple[str, int, str]]:
+    """(window id, pid, title) for every window on the display."""
+    try:
+        res = subprocess.run(["wmctrl", "-lp"], env=env, capture_output=True, text=True, timeout=2)
+    except Exception:
+        return []
+    wins = []
+    for line in res.stdout.splitlines():
+        parts = line.split(None, 4)
+        if len(parts) >= 5:
+            try:
+                wins.append((parts[0], int(parts[2]), parts[4]))
+            except ValueError:
+                pass
+    return wins
+
+
+def xdotool(env: dict[str, str], *args: str) -> None:
+    try:
+        subprocess.run(["xdotool", *args], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+    except Exception:
+        pass
+
+
+def capture_window(env: dict[str, str], wid: str, out_png: Path) -> str:
+    try:
+        res = subprocess.run(["import", "-window", wid, str(out_png)], env=env, capture_output=True, text=True, timeout=5)
+        if res.returncode == 0 and out_png.exists():
+            ident = subprocess.run(["identify", "-format", "%wx%h", str(out_png)], capture_output=True, text=True, timeout=3)
+            return f"ok {ident.stdout.strip() or '?'}"
+        return f"import failed: {res.stderr.strip()}"
+    except Exception as exc:
+        return f"error: {exc}"
+
+
+def contact_sheet(pngs: list[Path], dest: Path, cols: int = 3, width: int = 490) -> str:
+    """Tile screenshots into one labelled PNG: one image to review instead of many."""
+    if not pngs or shutil.which("montage") is None:
+        return "skipped"
+    res = subprocess.run(
+        ["montage", "-label", "%t", "-pointsize", "13", "-fill", "#dddddd", "-background", "#16181c",
+         "-geometry", f"{width}x+6+6", "-tile", f"{cols}x", *map(str, pngs), str(dest)],
+        capture_output=True, text=True, timeout=60,
+    )
+    return "ok" if res.returncode == 0 else f"failed: {res.stderr.strip()[:200]}"
+
+
+def handle_dialogs(env, reaper_pid, wins, out: Path, state: dict, log) -> None:
+    answers_file = out / "answers.txt"
+    answers = dialogs.parse_answers(answers_file.read_text(encoding="utf-8")) if answers_file.exists() else []
+    for wid, pid, title in wins:
+        if pid != reaper_pid or wid in state["done"]:
+            continue
+        if dialogs.NOT_A_DIALOG.search(title):
+            continue
+        first = state["seen"].setdefault(wid, time.monotonic())
+        if first == state["seen"][wid] and wid not in state["logged"]:
+            state["logged"].add(wid)
+            with open(out / "dialogs.txt", "a", encoding="utf-8") as f:
+                f.write(title + "\n")
+        answer = None
+        for idx, (pat, val) in enumerate(answers):
+            if idx not in state["used"] and pat.lower() in title.lower():
+                answer = val
+                state["used"].add(idx)
+                break
+        act = dialogs.decide(title, time.monotonic() - first, answer)
+        if act.kind in ("skip", "wait"):
+            continue
+        if act.kind == "type":
+            xdotool(env, "windowactivate", "--sync", wid, "key", "ctrl+a", "type", "--clearmodifiers", "--delay", "10", act.text)
+            time.sleep(0.1)
+        xdotool(env, "windowactivate", "--sync", wid, "key", *act.keys)
+        state["done"].add(wid)
+        log(f"dialog '{title}': {act.note}")
+
+
+def handle_shots(env, reaper_pid, wins, out: Path) -> None:
+    for req in sorted(out.glob("shotreq_*.txt")):
+        n = req.stem.removeprefix("shotreq_")
+        lines = req.read_text(encoding="utf-8").splitlines()
+        name = lines[0] if lines else f"shot_{n}"
+        pat = lines[1] if len(lines) > 1 else "*"
+        mine = [(w, t) for w, p, t in wins if p == reaper_pid]
+        if pat == "*":
+            cands = [(w, t) for w, t in mine if not re.search(r"REAPER v\d|unsaved project|^Scanning ", t)]
+            wid = cands[-1][0] if cands else None
+        else:
+            wid = next((w for w, t in mine if pat.lower() in t.lower()), None)
+        msg = capture_window(env, wid, out / f"{name}.png") if wid else f"no window (open: {[t for _, t in mine]})"
+        req.unlink(missing_ok=True)
+        (out / f"shotack_{n}.txt").write_text(msg + "\n", encoding="utf-8")
+
+
+def run(cfg: RunConfig) -> dict:
+    """One sandboxed REAPER run. Returns {"tag", "status", "result": {"checks": [...], "log": [...]}}."""
+    if not (cfg.reaper_dir / "reaper").exists():
+        raise FileNotFoundError(f"REAPER not found at {cfg.reaper_dir}. Run `reaper-sandbox setup` first.")
+
+    def log(msg: str) -> None:
+        print(f"[{cfg.tag}] {msg}", flush=True)
+
+    root = Path(tempfile.mkdtemp(prefix=f"reaper-sandbox-{cfg.tag}-"))
+    app, out, home = root / "REAPER", root / "out", root / "home"
+    procs: list[subprocess.Popen] = []
+    status = "not started"
+    result: dict = {"checks": [], "log": []}
+    try:
+        for d in (app / "UserPlugins", app / "Scripts", app / "Effects", out, home):
+            d.mkdir(parents=True, exist_ok=True)
+        # a real copy, not symlinks: REAPER finds its resources next to /proc/self/exe
+        for item in cfg.reaper_dir.iterdir():
+            dst = app / item.name
+            if item.is_dir():
+                shutil.copytree(item, dst, symlinks=True, dirs_exist_ok=True)
+            else:
+                shutil.copy2(item, dst)
+        if cfg.plugins_dir.exists():
+            for so in cfg.plugins_dir.glob("*.so"):
+                shutil.copy2(so, app / "UserPlugins" / so.name)
+        if cfg.license_path and cfg.license_path.exists():
+            shutil.copy2(cfg.license_path, app / "reaper-license.rk")
+        for inst in cfg.installs:
+            for dest in copy_install(app, inst):
+                log(f"installed {inst.src} -> {dest}")
+
+        if cfg.answers is not None:
+            shutil.copy2(cfg.answers, out / "answers.txt")
+        (app / "Scripts" / "__startup.lua").write_text(cfg.startup_lua, encoding="utf-8")
+        (app / "reaper.ini").write_text(reaper_ini(cfg.sample_rate, cfg.block_size), encoding="ascii")
+
+        xvfb, display = start_xvfb(cfg.screen)
+        procs.append(xvfb)
+        env = os.environ.copy()
+        env.update({
+            "DISPLAY": display,
+            "HOME": str(home),
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "LIBGL_ALWAYS_SOFTWARE": "1",
+            "REAPER_SANDBOX_OUT": str(out),
+            "REAPER_SANDBOX_LIB": str(LUA_DIR / "sandbox.lua"),
+        })
+        env.update(cfg.env)
+        if shutil.which("openbox"):
+            procs.append(subprocess.Popen(["openbox"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            time.sleep(0.3)
+
+        with open(out / "reaper.log", "wb") as rlog:
+            reaper = subprocess.Popen([str(app / "reaper"), "-newinst", "-nosplash", "-new"],
+                                      env=env, cwd=str(app), stdout=rlog, stderr=subprocess.STDOUT)
+        procs.append(reaper)
+        log(f"REAPER pid {reaper.pid} on {display}" + (f" ({cfg.label})" if cfg.label else ""))
+
+        state = {"seen": {}, "done": set(), "used": set(), "logged": set()}
+        result_file = out / "result.json"
+        deadline = time.monotonic() + cfg.timeout
+        status = "timeout"
+        while time.monotonic() < deadline:
+            if result_file.exists():
+                status = "done"
+                break
+            if reaper.poll() is not None:
+                status = "done" if result_file.exists() else f"REAPER exited (code {reaper.returncode})"
+                break
+            wins = list_windows(env)
+            handle_dialogs(env, reaper.pid, wins, out, state, log)
+            handle_shots(env, reaper.pid, wins, out)
+            time.sleep(0.1)
+
+        if result_file.exists():
+            result = json.loads(result_file.read_text(encoding="utf-8"))
+        elif status != "done":
+            tail = (out / "reaper.log").read_text(errors="replace")[-2000:]
+            result["log"].append(f"no result.json; REAPER output tail:\n{tail}")
+
+        pngs = sorted(out.glob("*.png"))
+        if cfg.shots_dir is not None and pngs:
+            cfg.shots_dir.mkdir(parents=True, exist_ok=True)
+            for p in pngs:
+                shutil.copy2(p, cfg.shots_dir / p.name)
+            log(f"screenshots in {cfg.shots_dir}: {', '.join(p.name for p in pngs)}")
+            if cfg.sheet_name:
+                sheet = cfg.shots_dir / f"{cfg.sheet_name}.png"
+                log(f"contact sheet {sheet}: {contact_sheet([cfg.shots_dir / p.name for p in pngs], sheet)}")
+    finally:
+        for p in reversed(procs):
+            if p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+        if cfg.keep:
+            log(f"kept sandbox at {root}")
+        else:
+            shutil.rmtree(root, ignore_errors=True)
+    return {"tag": cfg.tag, "status": status, "result": result}

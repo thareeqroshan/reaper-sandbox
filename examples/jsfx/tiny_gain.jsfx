@@ -1,0 +1,20 @@
+desc:Tiny Gain (reaper-sandbox example)
+slider1:0<-24,24,0.1>Gain (dB)
+slider2:0<0,1,1{Off,On}>Invert
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@slider
+g = 10 ^ (slider1 / 20) * (slider2 >= 0.5 ? -1 : 1);
+
+@sample
+spl0 *= g;
+spl1 *= g;
+
+@gfx 320 120
+gfx_set(0.1, 0.1, 0.12); gfx_rect(0, 0, gfx_w, gfx_h);
+gfx_set(0.66, 0.78, 0.7); gfx_x = 16; gfx_y = 16;
+gfx_drawstr(sprintf(#, "Gain %.1f dB", slider1));
