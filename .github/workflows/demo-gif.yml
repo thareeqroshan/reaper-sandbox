@@ -3,8 +3,7 @@ name: demo-gif
 # Records the broken-JSFX run on real REAPER as docs/media/broken-jsfx.gif and commits it to the branch.
 on:
   workflow_dispatch:
-  push:
-    branches-ignore: [main]
+  pull_request:
     paths:
       - tools/demo_gif.py
       - .github/workflows/demo-gif.yml
@@ -18,6 +17,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
       - name: Install reaper-sandbox and REAPER
         uses: ./
         with:
@@ -42,7 +43,7 @@ jobs:
             --out docs/media/broken-jsfx.gif
           mkdir -p docs/media && cp shots/broken.png docs/media/broken-jsfx.png
       - name: Commit to the branch
-        if: github.ref != 'refs/heads/main'
+        if: (github.head_ref || github.ref_name) != 'main'
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
@@ -50,4 +51,4 @@ jobs:
           git add docs/media
           if git diff --cached --quiet; then echo "no change"; exit 0; fi
           git commit -m "Update demo GIF"
-          git push origin HEAD:${GITHUB_REF_NAME}
+          git push origin "HEAD:${{ github.head_ref || github.ref_name }}"
