@@ -19,7 +19,7 @@ Branch prefixes say whose branch it is. Never push to another side's branch; com
 Rules at the boundary:
 - Presentation does not change what a command prints or claims. If the README needs a new capability or a new recording, open an issue or comment asking the engine side.
 - Engine does not restyle the README beyond keeping commands and output accurate. When engine changes break README examples, fix the examples in the same pull request and say so.
-- Media in `docs/media/` is produced by CI from real REAPER runs (see `.github/workflows/demo-gif.yml`). Don't hand-make or mock up recordings. Each file gets a line in `docs/media/README.md` with a factual caption.
+- Media in `docs/media/` is produced by CI from real REAPER runs (see `.github/workflows/demo-media.yml`, formerly `demo-gif.yml`). Don't hand-make or mock up recordings. Each file gets a line in `docs/media/README.md` with a factual caption.
 - Stable URLs: `https://raw.githubusercontent.com/thareeqroshan/reaper-sandbox/main/docs/media/<file>`. Don't rename published files.
 
 ## How changes flow
@@ -27,7 +27,7 @@ Rules at the boundary:
 - One topic per pull request, from a branch with your prefix. Never commit to `main`.
 - Before starting, check open pull requests. Don't edit files another open pull request is changing.
 - Every pull request gets a review as PR comments. Presentation pull requests are reviewed on guardrails only, never on design: CI green, links and commands work, command output and claims match what the engine actually does, no invented facts. Engine pull requests get a full code review. Each comment names the file, the problem and the fix, so it can be acted on directly. "No change needed" comments are information only. Read all comments, push fixes to the same branch, reply if you disagree.
-- Thareeq merges. Tags and releases are his call.
+- Thareeq merges presentation pull requests. Engine pull requests merge on green CI. Tags, releases and registry publishing are his call.
 - CI must be green. Commits authored as `thareeqroshan`, plain messages.
 
 ## Facts
@@ -38,9 +38,16 @@ No invented numbers, users, adopters or benchmarks. Every number in the README o
 
 Kept current by the engine side. Presentation items are tagged (P).
 
-- [ ] Screen recording with captions and a recorded session demo (PR #2, open)
-- [ ] (P) README landing pass once PR #2 lands: lead with the recording, tighten "What it checks"
-- [ ] Further items: engine side to fill in
+Engine:
+1. [ ] PR #2: screen recording with captions, plus recorded session demo media (`session.mp4`/`session.gif`, MIDI editor, ReaEQ and mixed-session screenshots).
+2. [ ] Live session and MCP server: `reaper-sandbox serve` keeps one REAPER open for step-by-step Lua, screenshots and state queries; `reaper-sandbox mcp` is a stdio MCP server. One-command use via `uvx reaper-sandbox mcp`, plus a Docker image for macOS/Windows. Config snippets for Claude Code, Cursor, VS Code, Codex and Gemini CLI; a drop-in SKILL.md and an AGENTS.md snippet; `server.json` for the official MCP Registry (publishing needs Thareeq).
+3. [ ] `init` scaffolding; docs folder (CLI, Lua API, recipes, troubleshooting).
+4. [ ] Reliability: apt retries in the action, a REAPER and Python version matrix, ruff, a changelog, a release workflow on tags (PyPI trusted publishing, ghcr image, MCP Registry publish).
+
+Presentation:
+- [ ] (P) README landing that leads with `session.gif` once PR #2 lands.
+- [ ] (P) "Use it from your agent" section once item 2 lands, reusing the engine side's config snippets verbatim. The "for humans or agents" angle is fine in this repo.
+- [ ] (P) Docs look, once the docs folder from item 3 exists.
 
 ## Status
 
