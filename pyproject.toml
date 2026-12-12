@@ -18,6 +18,7 @@ classifiers = ["Operating System :: POSIX :: Linux", "Topic :: Multimedia :: Sou
 Homepage = "https://github.com/thareeqroshan/reaper-sandbox"
 
 [project.scripts]
+reaper-sandbox-quick = "reaper_sandbox.quick:main"
 reaper-sandbox = "reaper_sandbox.cli:main"
 
 [tool.setuptools.packages.find]

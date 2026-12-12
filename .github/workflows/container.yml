@@ -1,0 +1,13 @@
+name: Container smoke test
+on:
+  pull_request:
+    paths: [Dockerfile, .dockerignore, src/reaper_sandbox/quick.py, .github/workflows/container.yml]
+permissions:
+  contents: read
+jobs:
+  extensions:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t sandbox-test .
+      - run: docker run --rm -v "$PWD/examples:/work/examples:ro" sandbox-test script examples/extensions.lua

@@ -20,6 +20,11 @@ LICENSE_PATH = CACHE / "reaper-license.rk"
 REAPER_VERSION = "786"
 REAPER_SHA256 = "c2f9d8616bd1dc6175993b82451e1c6e352c6761e7ae6d72400a3f3dfb03bedb"
 EXTENSIONS = {
+    "SWS": (
+        "https://github.com/reaper-oss/sws/releases/download/v2.14.0.7/reaper_sws-x86_64.so",
+        "reaper_sws-x86_64.so",
+        "4cf0629aeeff346c1ed9a355ce826febfacf9775bd6f49f09b1b4f9f053b8644",
+    ),
     "js_ReaScriptAPI": (
         "https://raw.githubusercontent.com/juliansader/ReaExtensions/master/js_ReaScriptAPI/v1.310/reaper_js_ReaScriptAPI64.so",
         "reaper_js_ReaScriptAPI64.so",
@@ -100,7 +105,7 @@ def setup(version: str = REAPER_VERSION, sha256: str | None = None, imgui: bool 
         if name == "ReaImGui" and not imgui:
             continue
         dest = PLUGINS_DIR / filename
-        if not dest.exists():
+        if not dest.exists() or sha256_file(dest) != sha:
             print(f"[setup] downloading {name}")
             fetch(url, dest, sha)
     print(f"[setup] ready: {REAPER_DIR}")
