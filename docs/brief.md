@@ -40,21 +40,17 @@ No invented numbers, users, adopters or benchmarks. Every number in the README o
 
 Kept current by the engine side.
 
-Engine:
-- [ ] PR #2: screen recording with captions, plus the session demo.
-- [ ] Live session and MCP server: one REAPER stays open; tools for Lua, screenshots (main window, any window, full screen), project state, actions, installing files, recording. `uvx reaper-sandbox mcp` with auto-setup.
-- [ ] Every REAPER surface, each with an example, an MCP tool and CI-captured media:
-  - JSFX: compile check, UI screenshot, parameter sweeps.
-  - ReaScript in Lua, EEL and Python, including ReaImGui GUIs.
-  - Actions and custom actions.
-  - Projects: `.rpp` load, save, inspect.
-  - Rendering: render to file, check loudness and peaks.
-  - Themes: load a `.ReaperTheme` / `.ReaperThemeZip` and screenshot arrange, mixer and FX windows.
-  - Extensions: `.so` load check.
-  - MIDI editing.
-- [ ] One-step client setup: copy-paste config for Claude Code, Claude Desktop, Cursor, VS Code, Codex, Gemini CLI and Windsurf; a SKILL.md and an AGENTS.md snippet; a Docker image for macOS/Windows; `server.json` for the official MCP Registry (Thareeq publishes).
-- [ ] `init` scaffolding, plus docs: CLI, Lua API, MCP tools, recipes per surface, troubleshooting.
-- [ ] Reliability and releases: apt retries, a REAPER/Python version matrix, ruff, a changelog, a release workflow on tags (PyPI, ghcr, MCP Registry).
+Engine, in priority order (agreed with Thareeq 2026-12-12). Items 2 to 8 are owned by Astra (engine work included, on `astra/` branches). The live session and MCP server are being built by Claude (`claude/live-session`); don't duplicate them.
+- [x] Screen recording with captions, plus the session demo (PR #2).
+- [x] 1. Audio for agents: offline renders through REAPER, analysis (LUFS, peak, true peak, clipping, silence, DC), test signals, null tests, spectrogram/waveform PNGs (PR #7). Next capture: input and rendered WAVs plus a ReaEQ sweep with its measurements.
+- [ ] 2. Project state as JSON: tracks, FX and parameters, items, routing, tempo, markers.
+- [ ] 3. Isolation: reset and snapshot between steps, parallel instances, killing hung REAPER and stuck modal dialogs.
+- [ ] 4. Structured errors: JSFX compile errors, Lua tracebacks, console output, a screenshot on failure.
+- [ ] 5. An assertions library for Lua tests.
+- [ ] 6. Zero-setup install: `uvx reaper-sandbox`, a Docker image for macOS/Windows, SWS, ReaImGui and js_ReaScriptAPI installed automatically. SKILL.md, AGENTS.md snippet, MCP Registry `server.json` (Thareeq publishes). The live session, MCP server (`reaper-sandbox mcp`) and client config snippets come from Claude.
+- [ ] 7. Themes: load a `.ReaperTheme`/`.ReaperThemeZip`, screenshot arrange, mixer and FX windows, visual diffs against a baseline.
+- [ ] 8. Agent-readable docs: CLI, Lua API, MCP tools, recipes per surface (JSFX, ReaScript Lua/EEL/Python, actions, projects, rendering, themes, extensions, MIDI), troubleshooting.
+- [ ] Later: `init` scaffolding; a REAPER/Python version matrix, ruff, a changelog, a release workflow on tags (PyPI, ghcr, MCP Registry).
 
 Presentation (P): full freedom for the presentation side. The media list per surface grows in `docs/media/README.md` as captures land. Astra's session recording: commit its script as `examples/demos/<name>.lua` (an `astra/` PR is fine) and the engine side wires it into `demo-media.yml` so CI re-records it; until then, don't quote check counts from it.
 
