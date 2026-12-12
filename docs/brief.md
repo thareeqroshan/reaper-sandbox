@@ -13,7 +13,7 @@ Branch prefixes say whose branch it is. Never push to another side's branch; com
 | Side | Branch prefix | Owns |
 |---|---|---|
 | Engine | `claude/` | `src/`, `tests/`, `tools/`, `action.yml`, `.github/workflows/`, `pyproject.toml`, asset capture (CI-recorded GIFs and screenshots in `docs/media/`), command output and its accuracy. |
-| Presentation | `astra/` | README layout and landing copy, docs pages and their look, diagrams, visual polish of media already captured (cropping, framing, captions), the thareeqroshan.com `/tools/reaper-sandbox` page. |
+| Presentation | `astra/` | Leads all presentation design with full freedom: README structure and landing copy, docs pages, their look and information architecture, diagrams, framing of captured media, the thareeqroshan.com `/tools/reaper-sandbox` page. |
 | Shared | either | This brief. Small edits, in their own pull request. |
 
 Rules at the boundary:
@@ -26,7 +26,7 @@ Rules at the boundary:
 
 - One topic per pull request, from a branch with your prefix. Never commit to `main`.
 - Before starting, check open pull requests. Don't edit files another open pull request is changing.
-- Every pull request gets a review as PR comments. Each comment names the file, the problem and the fix, so it can be acted on directly. "No change needed" comments are information only. Read all comments, push fixes to the same branch, reply if you disagree.
+- Every pull request gets a review as PR comments. Presentation pull requests are reviewed on guardrails only, never on design: CI green, links and commands work, command output and claims match what the engine actually does, no invented facts. Engine pull requests get a full code review. Each comment names the file, the problem and the fix, so it can be acted on directly. "No change needed" comments are information only. Read all comments, push fixes to the same branch, reply if you disagree.
 - Thareeq merges. Tags and releases are his call.
 - CI must be green. Commits authored as `thareeqroshan`, plain messages.
 
