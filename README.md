@@ -56,6 +56,16 @@ Linux x86_64 only. REAPER runs on Linux natively; your scripts don't need to be 
 
 The action installs the system packages and caches REAPER between runs. Screenshots are uploaded as an artifact, so you can look at your plugin's UI from a pull request.
 
+## Recording a run
+
+Add `--record run.mp4` (or `.gif`, repeatable) to any command to record REAPER's virtual screen. In a script, `S.caption("text")` burns a caption into the video from that moment, `S.record_start()` trims the startup off, and `S.screen(name)` saves a full-screen PNG. Needs `ffmpeg`.
+
+```bash
+reaper-sandbox script examples/demos/session.lua --screen 1280x720x24 --record session.mp4
+```
+
+![A session built, edited and mixed by examples/demos/session.lua on real REAPER](docs/media/session.gif)
+
 ## Writing tests
 
 A test file returns a function that receives `S`, the helper library:
