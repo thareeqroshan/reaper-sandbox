@@ -1,0 +1,30 @@
+name: Live mix
+on:
+  pull_request:
+    paths:
+      - tools/live_demo.py
+      - tests/test_live_demo.py
+      - .github/workflows/live-demo.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install .
+      - run: reaper-sandbox setup --apt
+      - name: Build the mix and verify the response
+        run: |
+          python - <<'PY'
+          from tools.live_demo import perform
+          result = perform()
+          assert result["checks"] and all(c["ok"] for c in result["checks"]), result["checks"]
+          assert len(result["frames"]) == 3
+          print(result["checks"])
+          PY
