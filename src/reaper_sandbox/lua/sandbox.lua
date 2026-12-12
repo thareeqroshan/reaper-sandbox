@@ -6,6 +6,10 @@
 --   S.sleep(seconds)            wait while REAPER keeps running (only inside S.run)
 --   S.wait(fn, timeout)         wait until fn() is true (returns false on timeout)
 --   S.shot(name, title)         screenshot the newest REAPER window, or one whose title contains `title`
+--   S.screen(name)              screenshot the whole virtual screen
+--   S.caption(text)             show a caption in the --record video from now on ("" clears it)
+--   S.record_start()            start the --record video here (drops the startup before it)
+--   S.wait_ready(timeout)       wait until REAPER's startup windows (evaluation reminder) are gone
 --   S.new_track(name)           append a track and return it
 --   S.clear()                   delete every track in the project
 --   S.run(fn)                   run fn(S) as a coroutine inside REAPER's defer loop, then write the results
@@ -64,6 +68,40 @@ function S.shot(name, title)
   if a then a:close() end
   S.log("shot", name, s)
   return s
+end
+
+function S.screen(name) return S.shot(name, "@screen") end
+
+function S.record_start()
+  write_atomic(OUT .. SEP .. "recordstart.txt", "start")
+  S.sleep(0.15)
+end
+
+-- The evaluation reminder only takes input after a countdown; press its "Still Evaluating" button from here too.
+local function press_still_evaluating(dlg)
+  local btn = reaper.JS_Window_FindChild and reaper.JS_Window_FindChild(dlg, "Still Evaluating", true)
+  if btn and reaper.JS_Window_IsWindow(btn) then
+    local id = reaper.JS_Window_GetLong(btn, "ID")
+    if id and id > 0 then reaper.JS_WindowMessage_Send(dlg, "WM_COMMAND", math.floor(id), 0, 0, 0) end
+  end
+end
+
+function S.wait_ready(timeout)
+  if not reaper.JS_Window_Find then S.sleep(6) return true end
+  local t0 = reaper.time_precise()
+  return S.wait(function()
+    local dlg = reaper.JS_Window_Find("About REAPER", false)
+    if not dlg then return true end
+    if reaper.time_precise() - t0 > 5.5 then press_still_evaluating(dlg) end
+    return false
+  end, timeout or 15)
+end
+
+local capn = 0
+function S.caption(text)
+  capn = capn + 1
+  write_atomic(OUT .. SEP .. "captionreq_" .. capn .. ".txt", tostring(text or ""))
+  S.log("caption", text)
 end
 
 function S.new_track(name)

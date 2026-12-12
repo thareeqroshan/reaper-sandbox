@@ -42,6 +42,12 @@ class TestDialogs(unittest.TestCase):
         for t in ("REAPER v7.24 - [unsaved project]", "JS: Tiny Gain", "FX: Track 1", "Scanning plug-ins"):
             self.assertEqual(dialogs.decide(t, 99, None).kind, "skip", t)
 
+    def test_evaluation_reminder_with_version_in_title(self):
+        title = "About REAPER v7.86/linux-x86_64 rev f6d046 (Nov 13 2026)"
+        self.assertEqual(dialogs.decide(title, 1.0, None).kind, "wait")
+        self.assertEqual(dialogs.decide(title, 6.0, None).keys, ("Return",))
+        self.assertEqual(dialogs.decide("[unsaved project] - REAPER v7.86 - EVALUATION LICENSE", 9, None).kind, "skip")
+
     def test_evaluation_reminder_waits_for_countdown(self):
         self.assertEqual(dialogs.decide("About REAPER", 1.0, None).kind, "wait")
         self.assertEqual(dialogs.decide("About REAPER", 6.0, None).keys, ("Return",))
@@ -78,6 +84,18 @@ class TestHelpers(unittest.TestCase):
         ini = sandbox.reaper_ini(48000, 256, now=1)
         for line in ("linux_audio_mode=2", "audiocloseinactive=0", "dummy_srate=48000", "dummy_blocksize=256", "verchk=0"):
             self.assertIn(line, ini)
+
+    def test_reaper_window_fills_screen(self):
+        ini = sandbox.reaper_ini(48000, 256, now=1, screen="1280x720x24")
+        self.assertIn("wnd_w=1280", ini)
+        self.assertIn("wnd_h=720", ini)
+
+    def test_caption_filter(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = sandbox.caption_filter([(0.0, 1.5, "Create tracks"), (1.5, 3.0, "100% done")], Path(d), None)
+            self.assertEqual(f.count("drawtext="), 2)
+            self.assertIn("between(t,1.50,3.00)", f)
+            self.assertEqual((Path(d) / "caption_1.txt").read_text(), "100% done")
 
     def test_slider_count(self):
         self.assertEqual(sandbox.jsfx_slider_count(EX / "jsfx" / "tiny_gain.jsfx"), 2)
@@ -180,6 +198,18 @@ class TestEndToEnd(unittest.TestCase):
                                "--shots-dir", str(Path(d) / "shots"), "--json", str(out_json), "--timeout", "30"])
             data = json.loads(out_json.read_text()) if out_json.exists() else {}
         return rc, buf.getvalue(), data
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_record_with_captions(self):
+        with tempfile.TemporaryDirectory() as d:
+            harness = Path(d) / "h.lua"
+            harness.write_text('return function(S) os.execute("sleep 1") S.record_start() S.caption("one") os.execute("sleep 1") S.caption("two") '
+                               'os.execute("sleep 1") S.check("ran", true) end')
+            video = Path(d) / "v.mp4"
+            rc, out, _ = self.run_cli("script", str(harness), "--record", str(video))
+            self.assertEqual(rc, 0, out)
+            self.assertIn("2 caption(s)", out)
+            self.assertTrue(video.exists() and video.stat().st_size > 0, out)
 
     def test_jsfx_mode(self):
         rc, out, data = self.run_cli("jsfx", str(EX / "jsfx" / "tiny_gain.jsfx"), "--param", "0=6")

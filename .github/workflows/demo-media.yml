@@ -1,20 +1,24 @@
-name: demo-gif
+name: demo-media
 
-# Records the broken-JSFX run on real REAPER as docs/media/broken-jsfx.gif and commits it to the branch.
+# Records demo media on real REAPER and commits it to docs/media on the branch:
+#   broken-jsfx.gif  a JSFX with a syntax error caught by `reaper-sandbox jsfx`
+#   session.mp4/gif  a session built, edited and mixed by examples/demos/session.lua
 on:
   workflow_dispatch:
   push:
     branches-ignore: [main]
     paths:
       - tools/demo_gif.py
-      - .github/workflows/demo-gif.yml
+      - examples/demos/**
+      - src/reaper_sandbox/**
+      - .github/workflows/demo-media.yml
       - tests/fixtures/broken_compile.jsfx
 
 permissions:
   contents: write
 
 jobs:
-  gif:
+  media:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -25,24 +29,31 @@ jobs:
         with:
           run: doctor
           shots-artifact: ""
-      - name: Run the broken JSFX (expected to fail)
+      - name: Tools for recording
+        run: sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null && python -m pip install -q pillow
+
+      - name: Broken JSFX (expected to fail)
         shell: bash
         run: |
           set +e
           reaper-sandbox jsfx tests/fixtures/broken_compile.jsfx --shot broken 2>&1 | tee run.log
           status=${PIPESTATUS[0]}
           if [ "$status" -eq 0 ]; then echo "expected a failure"; exit 1; fi
-      - name: Render the GIF
-        shell: bash
+      - name: Broken JSFX GIF
         run: |
-          python -m pip install -q pillow
-          sudo apt-get install -y -qq fonts-dejavu-core >/dev/null
           python tools/demo_gif.py \
             --cmd "reaper-sandbox jsfx tests/fixtures/broken_compile.jsfx --shot broken" \
             --log run.log --shot shots/broken.png \
             --caption "shots/broken.png: the compile error REAPER showed" \
             --out docs/media/broken-jsfx.gif
-          mkdir -p docs/media && cp shots/broken.png docs/media/broken-jsfx.png
+          cp shots/broken.png docs/media/broken-jsfx.png
+
+      - name: Session demo (recorded)
+        run: |
+          reaper-sandbox script examples/demos/session.lua --screen 1280x720x24 \
+            --record docs/media/session.mp4 --record docs/media/session.gif --shots-dir demo-shots
+          cp demo-shots/demo_*.png docs/media/
+
       - name: Commit to the branch
         if: (github.head_ref || github.ref_name) != 'main'
         shell: bash
@@ -51,5 +62,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/media
           if git diff --cached --quiet; then echo "no change"; exit 0; fi
-          git commit -m "Update demo GIF"
+          git commit -m "Update demo media"
           git push origin "HEAD:${{ github.head_ref || github.ref_name }}"

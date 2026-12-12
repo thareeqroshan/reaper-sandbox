@@ -48,6 +48,8 @@ class RunConfig:
     tag: str = "sandbox"
     label: str = ""
     answers: Path | None = None
+    record: list[Path] = field(default_factory=list)
+    record_fps: int = 15
 
 
 def parse_install(spec: str) -> Install:
@@ -68,17 +70,25 @@ def default_dest(path: Path) -> str:
     return "Effects/Sandbox"
 
 
-def reaper_ini(sample_rate: int, block_size: int, now: int | None = None) -> str:
-    """Settings for a quiet headless REAPER: Dummy Audio that keeps running unfocused, no update check, no plugin scan."""
+def screen_size(screen: str) -> tuple[int, int]:
+    """'1280x900x24' -> (1280, 900)."""
+    w, h = screen.split("x")[:2]
+    return int(w), int(h)
+
+
+def reaper_ini(sample_rate: int, block_size: int, now: int | None = None, screen: str = "1280x900x24") -> str:
+    """Settings for a quiet headless REAPER: Dummy Audio that keeps running unfocused, no update check, no plugin scan.
+    The main window fills the virtual screen, so screen recordings show all of it."""
     now = int(time.time()) if now is None else now
+    sw, sh = screen_size(screen)
     return "\n".join(
         [
             "[REAPER]",
             "mixwnd_vis=0",
-            "wnd_x=40",
-            "wnd_y=40",
-            "wnd_w=1280",
-            "wnd_h=820",
+            "wnd_x=0",
+            "wnd_y=0",
+            f"wnd_w={sw}",
+            f"wnd_h={sh}",
             "wnd_state=0",
             "vstpath=",
             "clap_path_linux=",
@@ -212,6 +222,68 @@ def xdotool(env: dict[str, str], *args: str) -> None:
         pass
 
 
+def start_recording(env: dict[str, str], screen: str, fps: int, dest: Path) -> subprocess.Popen:
+    """Record the whole virtual display with ffmpeg (x11grab) until stop_recording()."""
+    w, h = screen_size(screen)
+    return subprocess.Popen(
+        ["ffmpeg", "-loglevel", "error", "-y", "-f", "x11grab", "-draw_mouse", "0", "-framerate", str(fps),
+         "-video_size", f"{w}x{h}", "-i", env["DISPLAY"], "-c:v", "libx264", "-preset", "veryfast",
+         "-crf", "20", "-pix_fmt", "yuv420p", str(dest)],
+        env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    )
+
+
+def stop_recording(proc: subprocess.Popen) -> str:
+    """Ask ffmpeg to finish the file ('q' on stdin), so the MP4 gets its index."""
+    try:
+        proc.communicate(b"q", timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        return "ffmpeg did not stop in time"
+    return "ok" if proc.returncode == 0 else f"ffmpeg exited {proc.returncode}"
+
+
+def caption_filter(captions: list[tuple[float, float, str]], workdir: Path, font: str | None) -> str:
+    """An ffmpeg drawtext chain that shows each caption between its start and end time (seconds)."""
+    parts = []
+    for i, (a, b, text) in enumerate(captions):
+        tf = workdir / f"caption_{i}.txt"
+        tf.write_text(text, encoding="utf-8")
+        opts = [
+            f"textfile='{tf}'", "fontsize=26", "fontcolor=white", "box=1", "boxcolor=black@0.72", "boxborderw=14",
+            "expansion=none", "x=(w-text_w)/2", "y=h-text_h-48", f"enable='between(t,{a:.2f},{b:.2f})'",
+        ]
+        if font:
+            opts.insert(0, f"fontfile='{font}'")
+        parts.append("drawtext=" + ":".join(opts))
+    return ",".join(parts)
+
+
+CAPTION_FONTS = ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+
+
+def finish_recording(raw: Path, dest: Path, captions: list[tuple[float, float, str]], fps: int, start: float = 0.0) -> str:
+    """Burn captions in and write dest: .mp4 as is, .gif through a generated palette (small and sharp).
+    `start` trims the recording's head (S.record_start()); caption times are shifted to match."""
+    font = next((f for f in CAPTION_FONTS if Path(f).exists()), None)
+    captions = [(max(0.0, a - start), b - start, t) for a, b, t in captions if b > start]
+    trim = ["-ss", f"{start:.2f}"] if start > 0 else []
+    vf = caption_filter(captions, raw.parent, font) if captions else ""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.suffix.lower() == ".gif":
+        scale = f"fps={min(fps, 12)},scale=960:-1:flags=lanczos"
+        chain = f"{vf},{scale}" if vf else scale
+        filt = f"[0:v]{chain},split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle"
+        cmd = ["ffmpeg", "-loglevel", "error", "-y", *trim, "-i", str(raw), "-filter_complex", filt, "-loop", "0", str(dest)]
+    else:
+        cmd = ["ffmpeg", "-loglevel", "error", "-y", *trim, "-i", str(raw)] + (["-vf", vf] if vf else []) + [
+            "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dest)]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    if res.returncode != 0:
+        return f"ffmpeg failed: {res.stderr.strip()[-300:]}"
+    return f"ok {dest.stat().st_size // 1024} KB"
+
+
 def capture_window(env: dict[str, str], wid: str, out_png: Path) -> str:
     try:
         res = subprocess.run(["import", "-window", wid, str(out_png)], env=env, capture_output=True, text=True, timeout=5)
@@ -241,7 +313,7 @@ def handle_dialogs(env, reaper_pid, wins, out: Path, state: dict, log) -> None:
     for wid, pid, title in wins:
         if pid != reaper_pid or wid in state["done"]:
             continue
-        if dialogs.NOT_A_DIALOG.search(title):
+        if not dialogs.is_dialog(title):
             continue
         first = state["seen"].setdefault(wid, time.monotonic())
         if first == state["seen"][wid] and wid not in state["logged"]:
@@ -260,6 +332,22 @@ def handle_dialogs(env, reaper_pid, wins, out: Path, state: dict, log) -> None:
         if act.kind == "type":
             xdotool(env, "windowactivate", "--sync", wid, "key", "ctrl+a", "type", "--clearmodifiers", "--delay", "10", act.text)
             time.sleep(0.1)
+        if dialogs.is_evaluation(title):
+            # Return does not always reach its "Still Evaluating" button: escalate while the window stays open
+            tries = state.setdefault("eval_tries", {})
+            n, last = tries.get(wid, (0, 0.0))
+            if time.monotonic() - last < 1.0:
+                continue
+            tries[wid] = (n + 1, time.monotonic())
+            if n % 3 == 0:
+                xdotool(env, "windowactivate", "--sync", wid, "key", "Return")
+            elif n % 3 == 1:
+                subprocess.run(["wmctrl", "-i", "-c", wid], env=env, capture_output=True, timeout=3)
+            else:
+                xdotool(env, "windowactivate", "--sync", wid, "key", "Escape")
+            if n == 0:
+                log(f"dialog '{title}': {act.note}")
+            continue
         xdotool(env, "windowactivate", "--sync", wid, "key", *act.keys)
         state["done"].add(wid)
         log(f"dialog '{title}': {act.note}")
@@ -272,7 +360,9 @@ def handle_shots(env, reaper_pid, wins, out: Path) -> None:
         name = lines[0] if lines else f"shot_{n}"
         pat = lines[1] if len(lines) > 1 else "*"
         mine = [(w, t) for w, p, t in wins if p == reaper_pid]
-        if pat == "*":
+        if pat == "@screen":
+            wid = "root"
+        elif pat == "*":
             cands = [(w, t) for w, t in mine if not re.search(r"REAPER v\d|unsaved project|^Scanning ", t)]
             wid = cands[-1][0] if cands else None
         else:
@@ -280,6 +370,22 @@ def handle_shots(env, reaper_pid, wins, out: Path) -> None:
         msg = capture_window(env, wid, out / f"{name}.png") if wid else f"no window (open: {[t for _, t in mine]})"
         req.unlink(missing_ok=True)
         (out / f"shotack_{n}.txt").write_text(msg + "\n", encoding="utf-8")
+
+
+def handle_captions(out: Path, t0: float | None, captions: list[list], marks: dict | None = None) -> None:
+    """Caption requests from S.caption(): stamp them with the time since the recording started.
+    S.record_start() leaves a mark: the finished video starts there."""
+    if marks is not None and (out / "recordstart.txt").exists():
+        (out / "recordstart.txt").unlink(missing_ok=True)
+        marks["start"] = time.monotonic() - t0 if t0 is not None else 0.0
+    for req in sorted(out.glob("captionreq_*.txt"), key=lambda p: int(p.stem.split("_")[1])):
+        text = req.read_text(encoding="utf-8").strip()
+        req.unlink(missing_ok=True)
+        now = time.monotonic() - t0 if t0 is not None else 0.0
+        if captions and captions[-1][1] is None:
+            captions[-1][1] = now
+        if text:
+            captions.append([now, None, text])
 
 
 def run(cfg: RunConfig) -> dict:
@@ -317,7 +423,7 @@ def run(cfg: RunConfig) -> dict:
         if cfg.answers is not None:
             shutil.copy2(cfg.answers, out / "answers.txt")
         (app / "Scripts" / "__startup.lua").write_text(cfg.startup_lua, encoding="utf-8")
-        (app / "reaper.ini").write_text(reaper_ini(cfg.sample_rate, cfg.block_size), encoding="ascii")
+        (app / "reaper.ini").write_text(reaper_ini(cfg.sample_rate, cfg.block_size, screen=cfg.screen), encoding="ascii")
 
         xvfb, display = start_xvfb(cfg.screen)
         procs.append(xvfb)
@@ -341,6 +447,14 @@ def run(cfg: RunConfig) -> dict:
         procs.append(reaper)
         log(f"REAPER pid {reaper.pid} on {display}" + (f" ({cfg.label})" if cfg.label else ""))
 
+        recorder, rec_t0, captions, marks = None, None, [], {"start": 0.0}
+        raw_video = root / "screen.mp4"
+        if cfg.record:
+            if shutil.which("ffmpeg") is None:
+                log("--record needs ffmpeg (apt install ffmpeg); not recording")
+            else:
+                recorder, rec_t0 = start_recording(env, cfg.screen, cfg.record_fps, raw_video), time.monotonic()
+
         state = {"seen": {}, "done": set(), "used": set(), "logged": set()}
         result_file = out / "result.json"
         deadline = time.monotonic() + cfg.timeout
@@ -355,7 +469,20 @@ def run(cfg: RunConfig) -> dict:
             wins = list_windows(env)
             handle_dialogs(env, reaper.pid, wins, out, state, log)
             handle_shots(env, reaper.pid, wins, out)
+            handle_captions(out, rec_t0, captions, marks)
             time.sleep(0.1)
+
+        handle_captions(out, rec_t0, captions, marks)
+        if recorder is not None:
+            time.sleep(0.5)  # a short tail so the last frame is on screen
+            end = time.monotonic() - rec_t0
+            msg = stop_recording(recorder)
+            if captions and captions[-1][1] is None:
+                captions[-1][1] = end
+            log(f"recorded {end - marks['start']:.1f} s, {len(captions)} caption(s): {msg}")
+            for dest in cfg.record:
+                if msg == "ok" and raw_video.exists():
+                    log(f"recording {dest}: {finish_recording(raw_video, dest, [tuple(c) for c in captions], cfg.record_fps, marks["start"])}")
 
         if result_file.exists():
             result = json.loads(result_file.read_text(encoding="utf-8"))

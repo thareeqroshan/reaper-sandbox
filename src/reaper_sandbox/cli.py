@@ -26,6 +26,9 @@ def add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--license", default=str(setup_env.LICENSE_PATH), help="reaper-license.rk to use (optional)")
     p.add_argument("--keep", action="store_true", help="keep the temp REAPER folder for inspection")
     p.add_argument("--json", default="", metavar="FILE", help="also write the results as JSON")
+    p.add_argument("--record", action="append", default=[], metavar="FILE",
+                   help="record the virtual screen to FILE, .mp4 or .gif (repeatable); S.caption() text is burned in. Needs ffmpeg")
+    p.add_argument("--fps", type=int, default=15, help="frames per second for --record")
     p.add_argument("--answers", default="", metavar="FILE",
                    help="dialog answers, one per line: <title substring><TAB><text or button:ok|cancel>")
 
@@ -131,6 +134,8 @@ def config(args, startup_lua: str, installs, tag: str, label: str, default_timeo
         tag=tag,
         label=label,
         answers=Path(args.answers) if args.answers else None,
+        record=[Path(r) for r in args.record],
+        record_fps=args.fps,
     )
 
 

@@ -40,12 +40,22 @@ def parse_answers(text: str) -> list[tuple[str, str]]:
     return out
 
 
+def is_evaluation(title: str) -> bool:
+    """REAPER's evaluation reminder. Its title ("About REAPER v7.86/...") also looks like the main window's."""
+    low = title.lower()
+    return any(k in low for k in EVALUATION) and "project" not in low
+
+
+def is_dialog(title: str) -> bool:
+    return is_evaluation(title) or not NOT_A_DIALOG.search(title)
+
+
 def decide(title: str, waited: float, answer: str | None) -> Action:
     """Decide for one dialog window. `waited` = seconds since we first saw it; `answer` from answers.txt."""
     low = title.lower()
-    if NOT_A_DIALOG.search(title):
+    if not is_dialog(title):
         return Action("skip")
-    if any(k in low for k in EVALUATION):
+    if is_evaluation(title):
         if waited < EVALUATION_DELAY:
             return Action("wait", note="evaluation reminder countdown")
         return Action("keys", ("Return",), note="closed evaluation reminder")
