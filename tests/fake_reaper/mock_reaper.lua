@@ -24,7 +24,25 @@ local function jsfx_sliders(src)
   return sliders
 end
 
+-- stands in for EEL2's compiler: unbalanced brackets in the code (comments stripped) count as a compile error
+local function jsfx_compiles(src)
+  local code = src:gsub("//[^\n]*", ""):gsub("/%*.-%*/", "")
+  local depth = 0
+  for c in code:gmatch("[%(%)]") do
+    depth = depth + (c == "(" and 1 or -1)
+    if depth < 0 then return false end
+  end
+  return depth == 0
+end
+
+local gmem = {}
+
 reaper = {}
+function reaper.gmem_attach(_) end
+function reaper.gmem_write(i, v) gmem[i] = v end
+function reaper.gmem_read(i) return gmem[i] or 0 end
+function reaper.OnPlayButton() end
+function reaper.OnStopButton() end
 function reaper.time_precise() return clock end
 function reaper.defer(fn) queue[#queue + 1] = fn end
 function reaper.GetAppVersion() return "7.0-fake/linux-x86_64" end
@@ -43,6 +61,9 @@ function reaper.TrackFX_AddByName(tr, name, _, _)
   local src = read(RES .. "/Effects/" .. rel)
   if not src then return -1 end
   tr.fx[#tr.fx + 1] = { name = name, sliders = jsfx_sliders("\n" .. src) }
+  -- a JSFX that compiles runs its @init on load
+  local marker = src:match("\ngmem%[0%] = (%d+);")
+  if marker and jsfx_compiles(src) then gmem[0] = tonumber(marker) end
   return #tr.fx - 1
 end
 function reaper.TrackFX_GetNumParams(tr, fx) return #tr.fx[fx + 1].sliders + 2 end -- + bypass, wet

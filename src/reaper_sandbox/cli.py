@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -177,10 +178,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "jsfx":
         installs.append(sandbox.Install(f, "Effects/SandboxTarget"))
+        probe_name = ""
+        probe_src = sandbox.jsfx_probe_source(f.read_text(encoding="utf-8", errors="replace"))
+        if probe_src is not None:
+            probe = Path(tempfile.mkdtemp(prefix="rs-probe-")) / f"{f.stem}.sandbox-probe.jsfx"
+            probe.write_text(probe_src, encoding="utf-8")
+            installs.append(sandbox.Install(probe, "Effects/SandboxTarget"))
+            probe_name = f"SandboxTarget/{probe.name}"
         lua = runners.jsfx_harness(
             lib_path=lib, jsfx_name=f"SandboxTarget/{f.name}", params=parse_params(args.param),
             duration=args.duration, shot_name=args.shot,
-            eval_lua=Path(args.eval).resolve() if args.eval else None, gfx_width=sandbox.jsfx_gfx_width(f),
+            eval_lua=Path(args.eval).resolve() if args.eval else None, probe_name=probe_name,
             sliders=sandbox.jsfx_slider_count(f),
         )
         return report([sandbox.run(config(args, lua, installs, "jsfx", str(f), 90))], args.json)
