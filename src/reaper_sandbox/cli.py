@@ -69,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     t = sub.add_parser("test", help="run test files (each returns function(S)) across parallel REAPER instances")
     t.add_argument("paths", nargs="+", help="test files or folders (folders: every t_*.lua / test_*.lua)")
     t.add_argument("--jobs", "-j", type=int, default=1, help="parallel REAPER instances")
+    t.add_argument("--isolate", action="store_true", help="start fresh REAPER for each test file")
     t.add_argument("--filter", "-k", default="", help="only tests whose name contains this")
     add_common(t)
     a = sub.add_parser("audio", help="test signals, offline renders through REAPER, analysis and null tests")
@@ -335,16 +336,22 @@ def main(argv: list[str] | None = None) -> int:
     if not tests:
         print("error: no test files found", file=sys.stderr)
         return 2
-    shards = shard(tests, args.jobs)
+    shards = [[test] for test in tests] if args.isolate else shard(tests, args.jobs)
+    workers = min(len(shards), max(1, args.jobs))
     lua = runners.suite_harness(suite_lua=sandbox.LUA_DIR / "suite.lua")
 
     def one(i_files):
         i, files = i_files
         cfg = config(args, lua, installs, f"shard-{i}", ", ".join(p.stem for p in files), 60 + 60 * len(files))
+        # Multiple processes can request the same filename. Keep their artifacts separate.
+        if len(shards) > 1:
+            if cfg.shots_dir:
+                cfg.shots_dir = cfg.shots_dir / cfg.tag
+            cfg.record = [p.with_name(f"{p.stem}-{cfg.tag}{p.suffix}") for p in cfg.record]
         cfg.env["REAPER_SANDBOX_TESTS"] = "\n".join(str(p.resolve()) for p in files)
         return sandbox.run(cfg)
 
-    with ThreadPoolExecutor(max_workers=len(shards)) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         outputs = list(pool.map(one, enumerate(shards, 1)))
     print(f"\n{len(tests)} test file(s) across {len(shards)} REAPER instance(s)")
     return report(outputs, args.json)
