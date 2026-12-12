@@ -42,6 +42,7 @@ function reaper.gmem_attach(_) end
 function reaper.gmem_write(i, v) gmem[i] = v end
 function reaper.gmem_read(i) return gmem[i] or 0 end
 function reaper.OnPlayButton() end
+function reaper.UpdateArrange() end
 function reaper.OnStopButton() end
 function reaper.GetTrackStateChunk() return true, "" end
 function reaper.time_precise() return clock end
@@ -89,11 +90,14 @@ local startup = RES .. "/Scripts/__startup.lua"
 local fn, err = loadfile(startup)
 if not fn then io.stderr:write("fake reaper: " .. tostring(err) .. "\n") os.exit(3) end
 fn()
+-- FAKE_REAPER_REALTIME=1 (live sessions): no step limit, and each step takes real time so files can arrive
+local realtime = os.getenv("FAKE_REAPER_REALTIME") == "1"
 local steps = 0
-while #queue > 0 and steps < 20000 do
+while #queue > 0 and (realtime or steps < 20000) do
   local q = queue
   queue = {}
   for _, f in ipairs(q) do f() end
   clock = clock + 0.05
   steps = steps + 1
+  if realtime then os.execute("sleep 0.02") end
 end

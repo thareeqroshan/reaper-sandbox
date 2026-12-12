@@ -14,6 +14,7 @@
 --   S.clear()                   delete every track in the project
 --   S.run(fn)                   run fn(S) as a coroutine inside REAPER's defer loop, then write the results
 --   S.env(name)                 read an environment variable passed with --env
+--   S.main_shot(name)           screenshot REAPER's main window
 -- Results go to $REAPER_SANDBOX_OUT/result.json, which the Python side reads.
 local S = {}
 local OUT = os.getenv("REAPER_SANDBOX_OUT") or reaper.GetResourcePath()
@@ -71,6 +72,7 @@ function S.shot(name, title)
 end
 
 function S.screen(name) return S.shot(name, "@screen") end
+function S.main_shot(name) return S.shot(name, "@main") end
 
 function S.record_start()
   write_atomic(OUT .. SEP .. "recordstart.txt", "start")
@@ -134,6 +136,8 @@ local function enc(v)
     return tostring(v)
   elseif t == "number" then
     return (v ~= v or v == math.huge or v == -math.huge) and "null" or string.format("%.10g", v)
+  elseif t == "userdata" or t == "function" then
+    return enc(tostring(v))
   end
   return "null"
 end
