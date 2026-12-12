@@ -10,6 +10,7 @@ on:
     paths:
       - tools/demo_gif.py
       - examples/demos/**
+      - src/reaper_sandbox/**
       - .github/workflows/demo-media.yml
       - tests/fixtures/broken_compile.jsfx
 
