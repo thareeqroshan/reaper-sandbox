@@ -42,6 +42,12 @@ class TestDialogs(unittest.TestCase):
         for t in ("REAPER v7.24 - [unsaved project]", "JS: Tiny Gain", "FX: Track 1", "Scanning plug-ins"):
             self.assertEqual(dialogs.decide(t, 99, None).kind, "skip", t)
 
+    def test_evaluation_reminder_with_version_in_title(self):
+        title = "About REAPER v7.86/linux-x86_64 rev f6d046 (Nov 13 2026)"
+        self.assertEqual(dialogs.decide(title, 1.0, None).kind, "wait")
+        self.assertEqual(dialogs.decide(title, 6.0, None).keys, ("Return",))
+        self.assertEqual(dialogs.decide("[unsaved project] - REAPER v7.86 - EVALUATION LICENSE", 9, None).kind, "skip")
+
     def test_evaluation_reminder_waits_for_countdown(self):
         self.assertEqual(dialogs.decide("About REAPER", 1.0, None).kind, "wait")
         self.assertEqual(dialogs.decide("About REAPER", 6.0, None).keys, ("Return",))
@@ -197,7 +203,7 @@ class TestEndToEnd(unittest.TestCase):
     def test_record_with_captions(self):
         with tempfile.TemporaryDirectory() as d:
             harness = Path(d) / "h.lua"
-            harness.write_text('return function(S) S.caption("one") os.execute("sleep 1") S.caption("two") '
+            harness.write_text('return function(S) os.execute("sleep 1") S.record_start() S.caption("one") os.execute("sleep 1") S.caption("two") '
                                'os.execute("sleep 1") S.check("ran", true) end')
             video = Path(d) / "v.mp4"
             rc, out, _ = self.run_cli("script", str(harness), "--record", str(video))

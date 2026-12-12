@@ -8,6 +8,8 @@
 --   S.shot(name, title)         screenshot the newest REAPER window, or one whose title contains `title`
 --   S.screen(name)              screenshot the whole virtual screen
 --   S.caption(text)             show a caption in the --record video from now on ("" clears it)
+--   S.record_start()            start the --record video here (drops the startup before it)
+--   S.wait_ready(timeout)       wait until REAPER's startup windows (evaluation reminder) are gone
 --   S.new_track(name)           append a track and return it
 --   S.clear()                   delete every track in the project
 --   S.run(fn)                   run fn(S) as a coroutine inside REAPER's defer loop, then write the results
@@ -69,6 +71,16 @@ function S.shot(name, title)
 end
 
 function S.screen(name) return S.shot(name, "@screen") end
+
+function S.record_start()
+  write_atomic(OUT .. SEP .. "recordstart.txt", "start")
+  S.sleep(0.15)
+end
+
+function S.wait_ready(timeout)
+  if not reaper.JS_Window_Find then S.sleep(6) return true end
+  return S.wait(function() return reaper.JS_Window_Find("About REAPER", false) == nil end, timeout or 12)
+end
 
 local capn = 0
 function S.caption(text)

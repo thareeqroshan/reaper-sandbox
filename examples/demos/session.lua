@@ -7,6 +7,8 @@ return function(S)
   end
   local function colour(r, g, b) return reaper.ColorToNative(r, g, b) | 0x1000000 end
 
+  S.wait_ready()
+  S.record_start()
   S.caption("A fresh REAPER on a virtual display, driven by a script")
   S.sleep(1.5)
 
@@ -24,7 +26,7 @@ return function(S)
   for i, t in ipairs(spec) do
     local tr = S.new_track(t[1])
     reaper.SetTrackColor(tr, t[3])
-    reaper.SetMediaTrackInfo_Value(tr, "I_HEIGHTOVERRIDE", 64)
+    reaper.SetMediaTrackInfo_Value(tr, "I_HEIGHTOVERRIDE", 58)
     tracks[i] = tr
     refresh()
     S.sleep(0.3)
@@ -74,6 +76,10 @@ return function(S)
   S.sleep(2.2)
   local me = reaper.MIDIEditor_GetActive()
   S.check("MIDI editor opened", me ~= nil)
+  if me and reaper.JS_Window_SetPosition then
+    reaper.JS_Window_SetPosition(me, 140, 90, 1000, 520)
+    S.sleep(0.8)
+  end
   S.screen("demo_midi_editor")
   if me then reaper.MIDIEditor_OnCommand(me, 2) end -- File: close window
   S.sleep(0.5)
