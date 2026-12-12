@@ -1,6 +1,7 @@
 -- reaper-sandbox suite runner: runs every test file named in $REAPER_SANDBOX_TESTS one after another.
 -- Each test file returns function(S). Checks are prefixed with the test name; the project is cleared between tests.
 local S = dofile(os.getenv("REAPER_SANDBOX_LIB"))
+assert(loadfile((os.getenv("REAPER_SANDBOX_LIB"):gsub("sandbox.lua$", "diagnostics.lua"))))(S)
 local list = os.getenv("REAPER_SANDBOX_TESTS") or ""
 
 S.run(function()
