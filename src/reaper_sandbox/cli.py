@@ -1,4 +1,4 @@
-"""reaper-sandbox: run REAPER scripts, JSFX and test suites in a throwaway headless REAPER."""
+"""reaper-sandbox: run REAPER headless from the command line: drive live sessions, run scripts, test plugins, render audio."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import __version__, runners, sandbox, setup_env
+from . import __version__, cli_session, runners, sandbox, setup_env
 
 
 def add_common(p: argparse.ArgumentParser) -> None:
@@ -34,9 +34,11 @@ def add_common(p: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="reaper-sandbox", description=__doc__)
+    ap = argparse.ArgumentParser(prog="reaper-sandbox", description=__doc__, epilog=cli_session.EXIT_CODES,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version=f"reaper-sandbox {__version__}")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
+    cli_session.add_parsers(sub)
 
     s = sub.add_parser("setup", help="download a pinned, checksum-verified REAPER and extensions")
     s.add_argument("--reaper-version", default=setup_env.REAPER_VERSION)
@@ -279,6 +281,16 @@ def report(outputs: list[dict], json_path: str = "") -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    try:
+        return dispatch(args)
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return cli_session.INTERRUPTED
+
+
+def dispatch(args) -> int:
+    if cli_session.handles(args.cmd):
+        return cli_session.run(args)
     if args.cmd == "setup":
         return setup_env.setup(args.reaper_version, args.sha256, imgui=not args.no_imgui, apt=args.apt)
     if args.cmd == "doctor":

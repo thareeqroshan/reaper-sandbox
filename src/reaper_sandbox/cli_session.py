@@ -1,0 +1,421 @@
+"""The `session`, `lua` and `state` commands: drive a REAPER that stays open between commands.
+
+A thin layer over reaper_sandbox.Session. Data goes to stdout (plain, or JSON with --json); messages and
+hints go to stderr. Exit codes are fixed: see EXIT_CODES.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from . import sandbox
+from .session import LuaError, Session, SessionError, SessionNotFound, SessionTimeout, current_name, set_current
+
+# Public contract: documented in `reaper-sandbox --help` and stable across versions.
+OK, CHECKS_FAILED, USAGE, ENVIRONMENT, TIMEOUT, SCRIPT_ERROR, INTERRUPTED = 0, 1, 2, 3, 4, 5, 130
+EXIT_CODES = """exit codes:
+  0    ok
+  1    checks failed
+  2    usage error (bad arguments, missing file)
+  3    environment problem (REAPER not installed, no such session, REAPER exited)
+  4    timeout
+  5    Lua error inside REAPER
+  130  interrupted (Ctrl-C)"""
+
+JSON_SCHEMA = 1  # bumped only on breaking changes to --json output
+
+
+class CliError(Exception):
+    def __init__(self, message: str, code: int, hint: str = ""):
+        super().__init__(message)
+        self.code, self.hint = code, hint
+
+
+def err(msg: str) -> None:
+    print(msg, file=sys.stderr, flush=True)
+
+
+def emit_json(kind: str, data: dict) -> None:
+    print(json.dumps({"schema": f"reaper-sandbox/{kind}/v{JSON_SCHEMA}", **data}, indent=2))
+
+
+def _f(text: str) -> str:
+    """Help text helper: dedent a block of examples."""
+    import textwrap
+
+    return textwrap.dedent(text).strip("\n")
+
+
+def _parser(sub, name: str, help: str, examples: str, **kw) -> argparse.ArgumentParser:
+    """A subcommand whose --help opens with examples, then the options."""
+    import textwrap
+
+    desc = f"{help}\n\nexamples:\n{textwrap.indent(_f(examples), '  ')}"
+    return sub.add_parser(name, help=help, description=desc, formatter_class=argparse.RawDescriptionHelpFormatter, **kw)
+
+
+def _session_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--session", "-s", metavar="NAME", default=os.environ.get("REAPER_SANDBOX_SESSION"),
+                   help="session to use (default: $REAPER_SANDBOX_SESSION, else the current session)")
+
+
+def _json_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--json", action="store_true", help="print machine-readable JSON on stdout")
+
+
+def add_parsers(sub) -> None:
+    s = _parser(sub, "session", "start, list and stop REAPER sessions that stay open between commands", """
+        reaper-sandbox session start --open song.rpp   # start REAPER; it becomes the current session
+        reaper-sandbox lua 'reaper.CountTracks(0)'      # later commands use the current session
+        reaper-sandbox session save mixed.rpp
+        reaper-sandbox session stop
+    """)
+    ss = s.add_subparsers(dest="session_cmd", required=True, metavar="COMMAND")
+
+    st = _parser(ss, "start", "start REAPER on a hidden display and keep it running", """
+        reaper-sandbox session start
+        reaper-sandbox session start mix --open song.rpp
+        reaper-sandbox session start --template band.rpp --install Effects/MyFX:Effects/MyFX
+    """)
+    st.add_argument("name", nargs="?", default="default", help="session name (default: default)")
+    src = st.add_mutually_exclusive_group()
+    src.add_argument("--open", metavar="FILE.rpp", help="project to open")
+    src.add_argument("--template", metavar="FILE.rpp", help="start a new, unsaved project from this project or template")
+    st.add_argument("--install", "-i", action="append", default=[], metavar="SRC[:DEST]",
+                    help="copy a file or folder into REAPER's resource folder first (repeatable)")
+    st.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="environment variable for REAPER (repeatable)")
+    st.add_argument("--screen", default="1280x720x24", help="hidden display size, WxHxDEPTH (default 1280x720x24)")
+    st.add_argument("--timeout", type=float, default=60, help="seconds to wait for REAPER to start (default 60)")
+    st.add_argument("--no-use", action="store_true", help="do not make it the current session")
+    _json_arg(st)
+
+    sp = _parser(ss, "stop", "close REAPER and delete the session", """
+        reaper-sandbox session stop
+        reaper-sandbox session stop mix
+        reaper-sandbox session stop --all
+    """)
+    sp.add_argument("name", nargs="?", help="session name (default: the current session)")
+    sp.add_argument("--all", action="store_true", help="stop every session")
+    _json_arg(sp)
+
+    ls = _parser(ss, "list", "show sessions", """
+        reaper-sandbox session list
+        reaper-sandbox session list --json
+    """)
+    _json_arg(ls)
+
+    us = _parser(ss, "use", "make a session the current one", """
+        reaper-sandbox session use mix
+    """)
+    us.add_argument("name")
+
+    sv = _parser(ss, "save", "save the project (to FILE if given)", """
+        reaper-sandbox session save                 # save in place
+        reaper-sandbox session save out/mixed.rpp   # save a copy
+    """)
+    sv.add_argument("file", nargs="?", help="where to save a copy (default: the project's own file)")
+    _session_arg(sv)
+    _json_arg(sv)
+
+    op = _parser(ss, "open", "open a project in the session (unsaved changes are discarded)", """
+        reaper-sandbox session open song.rpp
+    """)
+    op.add_argument("file")
+    op.add_argument("--template", action="store_true", help="open as a new, unsaved project")
+    _session_arg(op)
+
+    sh = _parser(ss, "screenshot", "save a PNG of REAPER's main window, the whole screen, or a window by title", """
+        reaper-sandbox session screenshot main.png
+        reaper-sandbox session screenshot mixer.png --window Mixer
+        reaper-sandbox session screenshot all.png --window screen
+    """)
+    sh.add_argument("file")
+    sh.add_argument("--window", default="main", help="main (default), screen, newest, or part of a window title")
+    _session_arg(sh)
+
+    lu = _parser(sub, "lua", "run Lua (the full ReaScript API) in a session and print the result", """
+        reaper-sandbox lua 'reaper.CountTracks(0)'
+        reaper-sandbox lua 'reaper.InsertTrackAtIndex(0, true)'
+        reaper-sandbox lua --file add_reverb.lua
+        echo 'return reaper.GetAppVersion()' | reaper-sandbox lua -
+        reaper-sandbox lua --json 'return {tempo = reaper.Master_GetTempo()}'
+
+        The code gets the helper library S as `...` (S.check, S.log, S.new_track...).
+        Return a value to print it; return function(S) ... end to use S.sleep or S.wait.
+    """)
+    lu.add_argument("code", nargs="?", help="Lua code; a bare expression is returned; '-' reads stdin")
+    lu.add_argument("--file", "-f", metavar="FILE.lua", help="run a Lua file instead")
+    lu.add_argument("--timeout", type=float, default=60, help="seconds to wait for a reply (default 60)")
+    _session_arg(lu)
+    _json_arg(lu)
+
+    sa = _parser(sub, "state", "summarise the session's project: tracks, FX, tempo, items", """
+        reaper-sandbox state
+        reaper-sandbox state --json
+    """)
+    _session_arg(sa)
+    _json_arg(sa)
+
+
+# ---- helpers --------------------------------------------------------------------------------------------------------
+
+def _attach(name: str | None) -> Session:
+    try:
+        return Session.attach(name)
+    except SessionNotFound as e:
+        raise CliError(str(e), ENVIRONMENT, "start one with: reaper-sandbox session start") from None
+    except SessionError as e:
+        raise CliError(str(e), ENVIRONMENT) from None
+
+
+def _parse_env(items: list[str]) -> dict[str, str]:
+    env = {}
+    for item in items:
+        if "=" not in item:
+            raise CliError(f"--env must be KEY=VALUE, got {item!r}", USAGE)
+        k, v = item.split("=", 1)
+        env[k] = v
+    return env
+
+
+def _existing(path: str, what: str) -> Path:
+    p = Path(path)
+    if not p.exists():
+        raise CliError(f"{what} not found: {p}", USAGE)
+    return p
+
+
+def _fmt_value(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    if isinstance(v, (int, float)):
+        return str(v)
+    return json.dumps(v, indent=2)
+
+
+def _ago(t: float | None) -> str:
+    if not t:
+        return "?"
+    s = int(time.time() - t)
+    if s < 60:
+        return f"{s}s ago"
+    if s < 3600:
+        return f"{s // 60}m ago"
+    return f"{s // 3600}h ago"
+
+
+# ---- commands -------------------------------------------------------------------------------------------------------
+
+def cmd_start(a) -> int:
+    from . import setup_env
+
+    if not (setup_env.REAPER_DIR / "reaper").exists():
+        raise CliError(f"REAPER is not installed (looked in {setup_env.REAPER_DIR})", ENVIRONMENT,
+                       "install it with: reaper-sandbox setup")
+    installs = [sandbox.parse_install(x) for x in a.install]
+    for inst in installs:
+        _existing(str(inst.src), "--install source")
+    project = _existing(a.open or a.template, "project") if (a.open or a.template) else None
+    if not a.json:
+        err(f"Starting REAPER for session '{a.name}'...")
+    t0 = time.monotonic()
+    try:
+        s = Session.start(a.name, current=not a.no_use, installs=installs, env=_parse_env(a.env), screen=a.screen,
+                          startup_timeout=a.timeout)
+    except SessionTimeout as e:
+        raise CliError(str(e), TIMEOUT) from None
+    except SessionError as e:
+        raise CliError(str(e), ENVIRONMENT) from None
+    try:
+        if project is not None:
+            s.open(project, template=bool(a.template))
+    except BaseException:
+        s.stop()
+        raise
+    secs = time.monotonic() - t0
+    if a.json:
+        emit_json("session", {"name": s.name, "version": s.version, "current": not a.no_use, "path": str(s.root),
+                              "project": str(project.resolve()) if project else None, "seconds": round(secs, 2)})
+    else:
+        print(s.name)
+        err(f"Session '{s.name}' is running REAPER {s.version} ({secs:.1f} s)"
+            + ("" if a.no_use else " and is now the current session") + ".")
+        err("Next: reaper-sandbox lua 'reaper.CountTracks(0)'   |   reaper-sandbox session stop")
+    return OK
+
+
+def cmd_stop(a) -> int:
+    if a.all:
+        names = [r["name"] for r in Session.list()]
+    else:
+        name = a.name or current_name()
+        if name is None:
+            raise CliError("no current session to stop", ENVIRONMENT, "see your sessions with: reaper-sandbox session list")
+        names = [name]
+    stopped = []
+    for name in names:
+        try:
+            Session._load(name).stop()
+        except SessionNotFound as e:
+            raise CliError(str(e), ENVIRONMENT, "see your sessions with: reaper-sandbox session list") from None
+        stopped.append(name)
+        if not a.json:
+            err(f"Stopped session '{name}'.")
+    if a.json:
+        emit_json("stop", {"stopped": stopped})
+    elif not stopped:
+        err("No sessions to stop.")
+    return OK
+
+
+def cmd_list(a) -> int:
+    rows = Session.list()
+    if a.json:
+        emit_json("sessions", {"sessions": rows})
+        return OK
+    if not rows:
+        err("No sessions. Start one with: reaper-sandbox session start")
+        return OK
+    w = max(len(r["name"]) for r in rows)
+    print(f"  {'NAME':<{w}}  {'STATUS':<8}  {'REAPER':<22}  STARTED")
+    for r in rows:
+        mark = "*" if r["current"] else " "
+        status = "running" if r["running"] else "exited"
+        print(f"{mark} {r['name']:<{w}}  {status:<8}  {r['version'] or '?':<22}  {_ago(r['started'])}")
+    return OK
+
+
+def cmd_use(a) -> int:
+    _attach(a.name)
+    set_current(a.name)
+    err(f"Current session is now '{a.name}'.")
+    return OK
+
+
+def cmd_save(a) -> int:
+    s = _attach(a.session)
+    try:
+        path = s.save(a.file)
+    except LuaError as e:
+        raise CliError(f"REAPER could not save: {e}", SCRIPT_ERROR) from None
+    except SessionError as e:
+        raise CliError(str(e), USAGE, "give a path: reaper-sandbox session save FILE.rpp") from None
+    if a.json:
+        emit_json("save", {"file": str(path)})
+    else:
+        print(path)
+    return OK
+
+
+def cmd_open(a) -> int:
+    path = _existing(a.file, "project")
+    _attach(a.session).open(path, template=a.template)
+    err(f"Opened {path}.")
+    return OK
+
+
+def cmd_screenshot(a) -> int:
+    s = _attach(a.session)
+    try:
+        out = s.screenshot(a.file, window=a.window)
+    except LuaError as e:
+        raise CliError(f"screenshot failed: {e}", SCRIPT_ERROR) from None
+    except SessionError as e:
+        raise CliError(str(e), ENVIRONMENT) from None
+    print(out)
+    return OK
+
+
+def cmd_lua(a) -> int:
+    if a.file and a.code:
+        raise CliError("give Lua code or --file, not both", USAGE)
+    if a.file:
+        code_path = _existing(a.file, "Lua file").resolve()
+        code = f"return dofile({json.dumps(str(code_path))})"
+    elif a.code == "-":
+        code = sys.stdin.read()
+    elif a.code:
+        code = a.code
+    else:
+        raise CliError("no Lua to run", USAGE, "try: reaper-sandbox lua 'reaper.CountTracks(0)'")
+    s = _attach(a.session)
+    reply = s.lua(code, timeout=a.timeout)
+    checks = reply.get("checks") or []
+    failed = [c for c in checks if not c.get("ok")]
+    if a.json:
+        emit_json("lua", {"session": s.name, **reply})
+    else:
+        for line in reply.get("log") or []:
+            err(f"[log] {line}")
+        for c in checks:
+            det = f"  -- {c['detail']}" if c.get("detail") else ""
+            err(f"{'PASS' if c.get('ok') else 'FAIL'} {c.get('name')}{det}")
+        if reply["ok"]:
+            text = _fmt_value(reply.get("result"))
+            if text:
+                print(text)
+        else:
+            err("error: Lua error in REAPER\n" + (reply.get("error") or ""))
+    if not reply["ok"]:
+        return SCRIPT_ERROR
+    return CHECKS_FAILED if failed else OK
+
+
+def cmd_state(a) -> int:
+    s = _attach(a.session)
+    st = s.state()
+    if a.json:
+        emit_json("state", {"session": s.name, **st})
+        return OK
+    tracks = st.get("tracks") or []
+    play = {0: "stopped", 1: "playing", 2: "paused", 5: "recording", 6: "recording (paused)"}.get(st.get("play_state"), "?")
+    print(f"Project  {st.get('project') or '(unsaved)'}")
+    print(f"Tempo    {_fmt_value(st.get('tempo'))} BPM   {play}   cursor {st.get('cursor', 0):.2f} s   "
+          f"length {st.get('length', 0):.2f} s")
+    print(f"Tracks   {len(tracks)}   items {st.get('items', 0)}")
+    for t in tracks:
+        flags = " ".join(f for f, on in (("M", t.get("mute")), ("S", t.get("solo"))) if on)
+        print(f"  {t['index'] + 1:>3}. {t.get('name') or '(unnamed)':<24} {t.get('volume_db', 0):+6.1f} dB  "
+              f"pan {t.get('pan', 0):+.2f}  items {t.get('items', 0)}  {flags}".rstrip())
+        for fx in t.get("fx") or []:
+            print(f"         fx {fx['index'] + 1}: {fx['name']}" + ("" if fx.get("enabled", True) else " (bypassed)"))
+    return OK
+
+
+COMMANDS = {
+    ("session", "start"): cmd_start, ("session", "stop"): cmd_stop, ("session", "list"): cmd_list,
+    ("session", "use"): cmd_use, ("session", "save"): cmd_save, ("session", "open"): cmd_open,
+    ("session", "screenshot"): cmd_screenshot, ("lua", None): cmd_lua, ("state", None): cmd_state,
+}
+
+
+def handles(cmd: str) -> bool:
+    return cmd in ("session", "lua", "state")
+
+
+def run(a) -> int:
+    fn = COMMANDS[(a.cmd, getattr(a, "session_cmd", None))]
+    try:
+        return fn(a)
+    except CliError as e:
+        err(f"error: {e}")
+        if e.hint:
+            err(f"  hint: {e.hint}")
+        return e.code
+    except SessionTimeout as e:
+        err(f"error: {e}")
+        return TIMEOUT
+    except SessionError as e:
+        err(f"error: {e}")
+        return ENVIRONMENT

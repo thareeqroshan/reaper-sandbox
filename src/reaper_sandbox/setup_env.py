@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import urllib.request
 from pathlib import Path
 
 CACHE = Path(os.environ.get("REAPER_SANDBOX_HOME", Path.home() / ".cache" / "reaper-sandbox"))
@@ -55,6 +54,8 @@ def sha256_file(path: Path) -> str:
 
 def fetch(url: str, dest: Path, sha256: str = "", retries: int = 3) -> None:
     """Download to a temp file, verify the checksum when given, then move into place."""
+    import urllib.request  # only when downloading: keeps `--help` fast
+
     dest.parent.mkdir(parents=True, exist_ok=True)
     last: Exception | None = None
     for _ in range(retries):
