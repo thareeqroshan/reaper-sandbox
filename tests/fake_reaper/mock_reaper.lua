@@ -56,6 +56,7 @@ function reaper.Main_OnCommand(id)
     f:write(src) f:close()
   end
 end
+function reaper.UpdateArrange() end
 function reaper.OnStopButton() end
 function reaper.GetTrackStateChunk() return true, "" end
 function reaper.time_precise() return clock end
@@ -98,16 +99,56 @@ function reaper.TrackFX_Show() end
 function reaper.ShowConsoleMsg(s) io.stdout:write(s) end
 function reaper.Undo_BeginBlock() end
 function reaper.Undo_EndBlock() end
+-- session support: inbox listing, project open/save, and what Session.state() reads
+function reaper.EnumerateFiles(dir, i)
+  if i < 0 then return nil end
+  local names, p = {}, io.popen('ls -1 "' .. dir .. '" 2>/dev/null')
+  for line in p:lines() do names[#names + 1] = line end
+  p:close()
+  return names[i + 1]
+end
+local projfile = ""
+function reaper.Main_openProject(name)
+  projfile = name:gsub("^noprompt:", ""):gsub("^template:", "")
+  tracks = {}
+  for line in (read(projfile) or ""):gmatch("[^\n]+") do
+    local tname = line:match('^%s*NAME "(.*)"$')
+    if tname then tracks[#tracks + 1] = { name = tname, fx = {} } end
+  end
+end
+function reaper.EnumProjects(i) if i == -1 or i == 0 then return {}, projfile end return nil, "" end
+function reaper.GetProjectName() return true, (projfile:match("[^/]*$") or "") end
+function reaper.Main_SaveProjectEx(_, path)
+  local f = assert(io.open(path, "w"))
+  f:write("<REAPER_PROJECT 0.1 \"7.0-fake\"\n")
+  for _, t in ipairs(tracks) do f:write('  <TRACK\n    NAME "' .. t.name .. '"\n  >\n') end
+  f:write(">\n")
+  f:close()
+end
+function reaper.Main_SaveProject() if projfile ~= "" then reaper.Main_SaveProjectEx(0, projfile) end end
+function reaper.Master_GetTempo() return 120 end
+function reaper.GetPlayState() return 0 end
+function reaper.GetCursorPosition() return 0 end
+function reaper.GetProjectLength() return 0 end
+function reaper.CountMediaItems() return 0 end
+function reaper.CountTrackMediaItems() return 0 end
+function reaper.GetMediaTrackInfo_Value(_, key) if key == "D_VOL" then return 1 end return 0 end
+function reaper.TrackFX_GetCount(tr) return #tr.fx end
+function reaper.TrackFX_GetEnabled() return true end
+function reaper.NamedCommandLookup(name) if name == "_SWS_ABOUT" then return 55555 end return 0 end
 
 local startup = RES .. "/Scripts/__startup.lua"
 local fn, err = loadfile(startup)
 if not fn then io.stderr:write("fake reaper: " .. tostring(err) .. "\n") os.exit(3) end
 fn()
+-- FAKE_REAPER_REALTIME=1 (live sessions): no step limit, and each step takes real time so files can arrive
+local realtime = os.getenv("FAKE_REAPER_REALTIME") == "1"
 local steps = 0
-while #queue > 0 and steps < 20000 do
+while #queue > 0 and (realtime or steps < 20000) do
   local q = queue
   queue = {}
   for _, f in ipairs(q) do f() end
   clock = clock + 0.05
   steps = steps + 1
+  if realtime then os.execute("sleep 0.02") end
 end
