@@ -499,7 +499,8 @@ def run(cfg: RunConfig) -> dict:
             log(f"recorded {end - marks['start']:.1f} s, {len(captions)} caption(s): {msg}")
             for dest in cfg.record:
                 if msg == "ok" and raw_video.exists():
-                    log(f"recording {dest}: {finish_recording(raw_video, dest, [tuple(c) for c in captions], cfg.record_fps, marks["start"])}")
+                    outcome = finish_recording(raw_video, dest, [tuple(c) for c in captions], cfg.record_fps, marks["start"])
+                    log(f"recording {dest}: {outcome}")
 
         if result_file.exists():
             result = json.loads(result_file.read_text(encoding="utf-8"))
