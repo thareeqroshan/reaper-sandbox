@@ -168,7 +168,9 @@ def _attach(name: str | None) -> Session:
     try:
         return Session.attach(name)
     except SessionNotFound as e:
-        raise CliError(str(e), ENVIRONMENT, "start one with: reaper-sandbox session start") from None
+        if name is None:
+            raise CliError("no current session", ENVIRONMENT, "start one with: reaper-sandbox session start") from None
+        raise CliError(f"no session named {name!r}", ENVIRONMENT, "see your sessions with: reaper-sandbox session list") from None
     except SessionError as e:
         raise CliError(str(e), ENVIRONMENT) from None
 

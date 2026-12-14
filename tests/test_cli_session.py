@@ -53,8 +53,14 @@ class CliUnitTest(CliBase):
     def test_no_session_is_an_environment_error_with_a_hint(self):
         r = self.rs("lua", "1+1")
         self.assertEqual(r.returncode, 3)
-        self.assertIn("no current session", r.stderr)
+        self.assertIn("error: no current session\n", r.stderr)
         self.assertIn("hint: start one with: reaper-sandbox session start", r.stderr)
+
+    def test_unknown_session_name(self):
+        r = self.rs("lua", "-s", "nope", "1")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("no session named 'nope'", r.stderr)
+        self.assertIn("session list", r.stderr)
 
     def test_usage_errors(self):
         self.assertEqual(self.rs("lua").returncode, 2)
@@ -98,7 +104,8 @@ class CliEndToEndTest(CliBase):
 
         r = self.rs("lua", "error('boom')")
         self.assertEqual(r.returncode, 5)
-        self.assertIn("boom", r.stderr)
+        self.assertIn("lua:1: boom", r.stderr)
+        self.assertNotIn("server.lua", r.stderr)  # only the user's frames
 
         r = self.rs("lua", "local S = ... S.check('fails', false, 'expected 1, got 2') return 0")
         self.assertEqual(r.returncode, 1)
