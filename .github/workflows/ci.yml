@@ -72,6 +72,26 @@ jobs:
               s.stop()
           assert not s.alive
           PY
+      - name: Live session from the command line
+        shell: bash
+        run: |
+          set -euo pipefail
+          reaper-sandbox session start
+          test "$(reaper-sandbox lua 'reaper.CountTracks(0)')" = 0
+          reaper-sandbox lua 'reaper.InsertTrackAtIndex(0, true) reaper.GetSetMediaTrackInfo_String(reaper.GetTrack(0, 0), "P_NAME", "Drums", true)'
+          reaper-sandbox lua --json 'return {tracks = reaper.CountTracks(0)}' | tee lua.json
+          python -c 'import json; d = json.load(open("lua.json")); assert d["result"] == {"tracks": 1}, d'
+          reaper-sandbox state
+          reaper-sandbox state --json | python -c 'import json, sys; assert json.load(sys.stdin)["tracks"][0]["name"] == "Drums"'
+          set +e; reaper-sandbox lua "error('boom')"; rc=$?; set -e
+          test "$rc" = 5
+          reaper-sandbox session save session-out/cli.rpp
+          grep -q Drums session-out/cli.rpp
+          reaper-sandbox session screenshot shots/session-cli.png
+          reaper-sandbox session list
+          reaper-sandbox session stop
+          set +e; reaper-sandbox lua 1; rc=$?; set -e
+          test "$rc" = 3
       - name: A broken JSFX must fail
         shell: bash
         run: |

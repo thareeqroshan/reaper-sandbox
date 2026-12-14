@@ -48,6 +48,13 @@ local function pending()
   return ids
 end
 
+-- the error and the user's frames, without this server's own frames below them
+local function traceback(e)
+  local tb = debug.traceback(tostring(e), 2)
+  local cut = tb:find("\n%s*%[C%]: in function 'xpcall'")
+  return cut and tb:sub(1, cut - 1) or tb
+end
+
 local function run_command(id)
   local path = INBOX .. SEP .. id .. ".lua"
   local code = read(path)
@@ -55,13 +62,13 @@ local function run_command(id)
   if not code then return end
   S.checks, S.logs = {}, {}
   local started = reaper.time_precise()
-  local fn, err = compile(code, "=" .. id)
+  local fn, err = compile(code, "=lua")
   local ok, ret
   if not fn then
     ok, ret = false, err
   else
-    ok, ret = xpcall(fn, debug.traceback, S)
-    if ok and type(ret) == "function" then ok, ret = xpcall(ret, debug.traceback, S) end
+    ok, ret = xpcall(fn, traceback, S)
+    if ok and type(ret) == "function" then ok, ret = xpcall(ret, traceback, S) end
   end
   reaper.UpdateArrange()
   local result, err_text = nil, nil
