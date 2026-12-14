@@ -50,6 +50,8 @@ class RunConfig:
     answers: Path | None = None
     record: list[Path] = field(default_factory=list)
     record_fps: int = 15
+    root: Path | None = None  # where the REAPER copy and run files go (default: a new temp folder)
+    detach: bool = False  # start REAPER and its display in their own session so they outlive this process
 
 
 def parse_install(spec: str) -> Install:
@@ -175,12 +177,12 @@ def copy_install(app: Path, inst: Install) -> list[str]:
     return written
 
 
-def start_xvfb(screen: str) -> tuple[subprocess.Popen, str]:
+def start_xvfb(screen: str, detach: bool = False) -> tuple[subprocess.Popen, str]:
     """Start Xvfb on a free display; it reports the display number through a pipe."""
     r_fd, w_fd = os.pipe()
     proc = subprocess.Popen(
         ["Xvfb", "-displayfd", str(w_fd), "-screen", "0", screen, "-nolisten", "tcp"],
-        pass_fds=(w_fd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        pass_fds=(w_fd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=detach,
     )
     os.close(w_fd)
     data = b""
@@ -379,6 +381,8 @@ def handle_shots(env, reaper_pid, wins, out: Path) -> None:
         mine = [(w, t) for w, p, t in wins if p == reaper_pid]
         if pat == "@screen":
             wid = "root"
+        elif pat == "@main":
+            wid = next((w for w, t in mine if re.search(r"REAPER v\d|unsaved project|\.rpp", t)), None)
         elif pat == "*":
             cands = [(w, t) for w, t in mine if not re.search(r"REAPER v\d|unsaved project|^Scanning ", t)]
             wid = cands[-1][0] if cands else None
@@ -405,20 +409,46 @@ def handle_captions(out: Path, t0: float | None, captions: list[list], marks: di
             captions.append([now, None, text])
 
 
-def run(cfg: RunConfig) -> dict:
-    """One sandboxed REAPER run. Returns {"tag", "status", "result": {"checks": [...], "log": [...]}}."""
-    if not (cfg.reaper_dir / "reaper").exists():
-        raise FileNotFoundError(f"REAPER not found at {cfg.reaper_dir}. Run `reaper-sandbox setup` first.")
+class Instance:
+    """One throwaway REAPER: its own resource folder, virtual display, window manager and (optionally) recorder.
 
-    def log(msg: str) -> None:
-        print(f"[{cfg.tag}] {msg}", flush=True)
+    `run()` uses it for one-shot runs; `session.Session` keeps one open and sends it commands.
+    Call start(), then pump() regularly (dialogs, screenshots, captions), then stop().
+    """
 
-    root = Path(tempfile.mkdtemp(prefix=f"reaper-sandbox-{cfg.tag}-"))
-    app, out, home = root / "REAPER", root / "out", root / "home"
-    procs: list[subprocess.Popen] = []
-    status = "not started"
-    result: dict = {"checks": [], "log": []}
-    try:
+    def __init__(self, cfg: RunConfig):
+        if not (cfg.reaper_dir / "reaper").exists():
+            raise FileNotFoundError(f"REAPER not found at {cfg.reaper_dir}. Run `reaper-sandbox setup` first.")
+        self.cfg = cfg
+        if cfg.root is not None:
+            cfg.root.mkdir(parents=True, exist_ok=True)
+            self.root = cfg.root
+        else:
+            self.root = Path(tempfile.mkdtemp(prefix=f"reaper-sandbox-{cfg.tag}-"))
+        self.app, self.out, self.home = self.root / "REAPER", self.root / "out", self.root / "home"
+        self.procs: list[subprocess.Popen] = []
+        self.env: dict[str, str] = {}
+        self.display = ""
+        self.reaper: subprocess.Popen | None = None
+        self.dialog_state = {"seen": {}, "done": set(), "used": set(), "logged": set()}
+        self.recorder: subprocess.Popen | None = None
+        self.rec_t0: float | None = None
+        self.captions: list[list] = []
+        self.marks = {"start": 0.0}
+        self.raw_video = self.root / "screen.mp4"
+
+    def log(self, msg: str) -> None:
+        print(f"[{self.cfg.tag}] {msg}", flush=True)
+
+    def install(self, inst: Install) -> list[str]:
+        written = copy_install(self.app, inst)
+        for dest in written:
+            self.log(f"installed {inst.src} -> {dest}")
+        return written
+
+    def start(self) -> None:
+        cfg = self.cfg
+        app, out, home = self.app, self.out, self.home
         for d in (app / "UserPlugins", app / "Scripts", app / "Effects", out, home):
             d.mkdir(parents=True, exist_ok=True)
         # a real copy, not symlinks: REAPER finds its resources next to /proc/self/exe
@@ -434,16 +464,16 @@ def run(cfg: RunConfig) -> dict:
         if cfg.license_path and cfg.license_path.exists():
             shutil.copy2(cfg.license_path, app / "reaper-license.rk")
         for inst in cfg.installs:
-            for dest in copy_install(app, inst):
-                log(f"installed {inst.src} -> {dest}")
+            self.install(inst)
 
         if cfg.answers is not None:
             shutil.copy2(cfg.answers, out / "answers.txt")
         (app / "Scripts" / "__startup.lua").write_text(cfg.startup_lua, encoding="utf-8")
         (app / "reaper.ini").write_text(reaper_ini(cfg.sample_rate, cfg.block_size, screen=cfg.screen), encoding="ascii")
 
-        xvfb, display = start_xvfb(cfg.screen)
-        procs.append(xvfb)
+        xvfb, display = start_xvfb(cfg.screen, cfg.detach)
+        self.display = display
+        self.procs.append(xvfb)
         env = os.environ.copy()
         env.update({
             "DISPLAY": display,
@@ -454,71 +484,86 @@ def run(cfg: RunConfig) -> dict:
             "REAPER_SANDBOX_LIB": str(LUA_DIR / "sandbox.lua"),
         })
         env.update(cfg.env)
+        self.env = env
         if shutil.which("openbox"):
-            procs.append(subprocess.Popen(["openbox"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            self.procs.append(subprocess.Popen(["openbox"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                               start_new_session=cfg.detach))
             time.sleep(0.3)
 
         with open(out / "reaper.log", "wb") as rlog:
-            reaper = subprocess.Popen([str(app / "reaper"), "-newinst", "-nosplash", "-new"],
-                                      env=env, cwd=str(app), stdout=rlog, stderr=subprocess.STDOUT)
-        procs.append(reaper)
-        log(f"REAPER pid {reaper.pid} on {display}" + (f" ({cfg.label})" if cfg.label else ""))
-
-        recorder, rec_t0, captions, marks = None, None, [], {"start": 0.0}
-        raw_video = root / "screen.mp4"
+            self.reaper = subprocess.Popen([str(app / "reaper"), "-newinst", "-nosplash", "-new"],
+                                           env=env, cwd=str(app), stdout=rlog, stderr=subprocess.STDOUT,
+                                           start_new_session=cfg.detach)
+        self.procs.append(self.reaper)
+        self.log(f"REAPER pid {self.reaper.pid} on {display}" + (f" ({cfg.label})" if cfg.label else ""))
         if cfg.record:
-            if shutil.which("ffmpeg") is None:
-                log("--record needs ffmpeg (apt install ffmpeg); not recording")
+            self.start_recording()
+
+    @property
+    def alive(self) -> bool:
+        return self.reaper is not None and self.reaper.poll() is None
+
+    def pump(self) -> None:
+        """Answer dialogs, take requested screenshots, stamp captions. Call every ~0.1 s."""
+        if self.reaper is None:
+            return
+        wins = list_windows(self.env)
+        handle_dialogs(self.env, self.reaper.pid, wins, self.out, self.dialog_state, self.log)
+        handle_shots(self.env, self.reaper.pid, wins, self.out)
+        handle_captions(self.out, self.rec_t0, self.captions, self.marks)
+
+    def start_recording(self) -> bool:
+        if self.recorder is not None:
+            return True
+        if shutil.which("ffmpeg") is None:
+            self.log("recording needs ffmpeg (apt install ffmpeg); not recording")
+            return False
+        self.captions, self.marks = [], {"start": 0.0}
+        self.recorder, self.rec_t0 = start_recording(self.env, self.cfg.screen, self.cfg.record_fps, self.raw_video), time.monotonic()
+        return True
+
+    def stop_recording(self, dests: list[Path]) -> list[str]:
+        """Stop the recorder and write each destination (.mp4/.gif). Returns one status line per file."""
+        if self.recorder is None:
+            return ["not recording"]
+        handle_captions(self.out, self.rec_t0, self.captions, self.marks)
+        time.sleep(0.5)  # a short tail so the last frame is on screen
+        end = time.monotonic() - self.rec_t0
+        msg = stop_recording(self.recorder)
+        self.recorder = None
+        if self.captions and self.captions[-1][1] is None:
+            self.captions[-1][1] = end
+        self.log(f"recorded {end - self.marks['start']:.1f} s, {len(self.captions)} caption(s): {msg}")
+        results = []
+        for dest in dests:
+            if msg == "ok" and self.raw_video.exists():
+                res = finish_recording(self.raw_video, dest, [tuple(c) for c in self.captions], self.cfg.record_fps,
+                                       self.marks["start"])
             else:
-                recorder, rec_t0 = start_recording(env, cfg.screen, cfg.record_fps, raw_video), time.monotonic()
+                res = msg
+            self.log(f"recording {dest}: {res}")
+            results.append(res)
+        self.raw_video.unlink(missing_ok=True)
+        return results
 
-        state = {"seen": {}, "done": set(), "used": set(), "logged": set()}
-        result_file = out / "result.json"
-        deadline = time.monotonic() + cfg.timeout
-        status = "timeout"
-        while time.monotonic() < deadline:
-            if result_file.exists():
-                status = "done"
-                break
-            if reaper.poll() is not None:
-                status = "done" if result_file.exists() else f"REAPER exited (code {reaper.returncode})"
-                break
-            wins = list_windows(env)
-            handle_dialogs(env, reaper.pid, wins, out, state, log)
-            handle_shots(env, reaper.pid, wins, out)
-            handle_captions(out, rec_t0, captions, marks)
-            time.sleep(0.1)
+    def collect_shots(self) -> list[Path]:
+        cfg = self.cfg
+        pngs = sorted(self.out.glob("*.png"))
+        if cfg.shots_dir is None or not pngs:
+            return []
+        cfg.shots_dir.mkdir(parents=True, exist_ok=True)
+        for p in pngs:
+            shutil.copy2(p, cfg.shots_dir / p.name)
+        self.log(f"screenshots in {cfg.shots_dir}: {', '.join(p.name for p in pngs)}")
+        if cfg.sheet_name:
+            sheet = cfg.shots_dir / f"{cfg.sheet_name}.png"
+            self.log(f"contact sheet {sheet}: {contact_sheet([cfg.shots_dir / p.name for p in pngs], sheet)}")
+        return [cfg.shots_dir / p.name for p in pngs]
 
-        handle_captions(out, rec_t0, captions, marks)
-        if recorder is not None:
-            time.sleep(0.5)  # a short tail so the last frame is on screen
-            end = time.monotonic() - rec_t0
-            msg = stop_recording(recorder)
-            if captions and captions[-1][1] is None:
-                captions[-1][1] = end
-            log(f"recorded {end - marks['start']:.1f} s, {len(captions)} caption(s): {msg}")
-            for dest in cfg.record:
-                if msg == "ok" and raw_video.exists():
-                    outcome = finish_recording(raw_video, dest, [tuple(c) for c in captions], cfg.record_fps, marks["start"])
-                    log(f"recording {dest}: {outcome}")
-
-        if result_file.exists():
-            result = json.loads(result_file.read_text(encoding="utf-8"))
-        elif status != "done":
-            tail = (out / "reaper.log").read_text(errors="replace")[-2000:]
-            result["log"].append(f"no result.json; REAPER output tail:\n{tail}")
-
-        pngs = sorted(out.glob("*.png"))
-        if cfg.shots_dir is not None and pngs:
-            cfg.shots_dir.mkdir(parents=True, exist_ok=True)
-            for p in pngs:
-                shutil.copy2(p, cfg.shots_dir / p.name)
-            log(f"screenshots in {cfg.shots_dir}: {', '.join(p.name for p in pngs)}")
-            if cfg.sheet_name:
-                sheet = cfg.shots_dir / f"{cfg.sheet_name}.png"
-                log(f"contact sheet {sheet}: {contact_sheet([cfg.shots_dir / p.name for p in pngs], sheet)}")
-    finally:
-        for p in reversed(procs):
+    def stop(self) -> None:
+        if self.recorder is not None:
+            self.stop_recording(self.cfg.record)
+        for p in reversed(self.procs):
             if p.poll() is None:
                 p.terminate()
                 try:
@@ -526,8 +571,42 @@ def run(cfg: RunConfig) -> dict:
                 except subprocess.TimeoutExpired:
                     p.kill()
                     p.wait(timeout=3)
-        if cfg.keep:
-            log(f"kept sandbox at {root}")
+        self.procs.clear()
+        if self.cfg.keep:
+            self.log(f"kept sandbox at {self.root}")
         else:
-            shutil.rmtree(root, ignore_errors=True)
+            shutil.rmtree(self.root, ignore_errors=True)
+
+
+def run(cfg: RunConfig) -> dict:
+    """One sandboxed REAPER run. Returns {"tag", "status", "result": {"checks": [...], "log": [...]}}."""
+    inst = Instance(cfg)
+    status = "not started"
+    result: dict = {"checks": [], "log": []}
+    try:
+        inst.start()
+        result_file = inst.out / "result.json"
+        deadline = time.monotonic() + cfg.timeout
+        status = "timeout"
+        while time.monotonic() < deadline:
+            if result_file.exists():
+                status = "done"
+                break
+            if not inst.alive:
+                status = "done" if result_file.exists() else f"REAPER exited (code {inst.reaper.returncode})"
+                break
+            inst.pump()
+            time.sleep(0.1)
+        handle_captions(inst.out, inst.rec_t0, inst.captions, inst.marks)
+        if inst.recorder is not None:
+            inst.stop_recording(cfg.record)
+
+        if result_file.exists():
+            result = json.loads(result_file.read_text(encoding="utf-8"))
+        elif status != "done":
+            tail = (inst.out / "reaper.log").read_text(errors="replace")[-2000:]
+            result["log"].append(f"no result.json; REAPER output tail:\n{tail}")
+        inst.collect_shots()
+    finally:
+        inst.stop()
     return {"tag": cfg.tag, "status": status, "result": result}
