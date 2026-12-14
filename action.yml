@@ -6,7 +6,7 @@ branding:
   color: green
 inputs:
   run:
-    description: "Arguments for reaper-sandbox, e.g. `test tests -j 2` or `jsfx Effects/My/fx.jsfx --shot ui`"
+    description: "Arguments for reaper-sandbox, e.g. `test tests -j 2` or `jsfx Effects/My/fx.jsfx --shot ui`. Split like a shell command line (quotes work), but never run by a shell, so `$VAR`, `;` and `$(...)` are passed through as plain text."
     required: true
   reaper-version:
     description: REAPER build to use (the default is pinned and checksum-verified)
@@ -36,16 +36,24 @@ runs:
         key: reaper-sandbox-${{ runner.os }}-${{ inputs.reaper-version }}-v1
     - name: Install reaper-sandbox and REAPER
       shell: bash
+      # inputs reach the shell only as environment variables, never as script text
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        REAPER_VERSION: ${{ inputs.reaper-version }}
+        REAPER_SHA256: ${{ inputs.reaper-sha256 }}
       run: |
-        python -m pip install -q "${{ github.action_path }}"
-        if [ -n "${{ inputs.reaper-sha256 }}" ]; then
-          reaper-sandbox setup --reaper-version "${{ inputs.reaper-version }}" --sha256 "${{ inputs.reaper-sha256 }}"
+        python -m pip install -q "$ACTION_PATH"
+        if [ -n "$REAPER_SHA256" ]; then
+          reaper-sandbox setup --reaper-version "$REAPER_VERSION" --sha256 "$REAPER_SHA256"
         else
-          reaper-sandbox setup --reaper-version "${{ inputs.reaper-version }}"
+          reaper-sandbox setup --reaper-version "$REAPER_VERSION"
         fi
     - name: Run
       shell: bash
-      run: reaper-sandbox ${{ inputs.run }}
+      env:
+        RUN_ARGS: ${{ inputs.run }}
+      # shlex splits the arguments without evaluating them, so the input cannot inject commands
+      run: python "$GITHUB_ACTION_PATH/tools/run_args.py"
     - name: Upload screenshots
       if: always() && inputs.shots-artifact != ''
       uses: actions/upload-artifact@v4

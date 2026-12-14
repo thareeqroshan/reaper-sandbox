@@ -15,6 +15,7 @@ CACHE = Path(os.environ.get("REAPER_SANDBOX_HOME", Path.home() / ".cache" / "rea
 REAPER_DIR = CACHE / "reaper_linux_x86_64" / "REAPER"
 PLUGINS_DIR = CACHE / "UserPlugins"
 LICENSE_PATH = CACHE / "reaper-license.rk"
+VERSION_FILE = REAPER_DIR.parent / ".reaper-version"
 
 # Pinned builds: every machine and CI run gets the same verified binaries.
 REAPER_VERSION = "786"
@@ -80,6 +81,13 @@ def missing_tools() -> list[str]:
     return sorted({pkg for tool, pkg in TOOLS.items() if shutil.which(tool) is None})
 
 
+def installed_version() -> str | None:
+    """The REAPER build in the cache, or None. A cache from before the version was recorded reads as "unknown"."""
+    if not (REAPER_DIR / "reaper").exists():
+        return None
+    return VERSION_FILE.read_text().strip() if VERSION_FILE.exists() else "unknown"
+
+
 def setup(version: str = REAPER_VERSION, sha256: str | None = None, imgui: bool = True, apt: bool = False) -> int:
     pkgs = missing_tools()
     if pkgs:
@@ -92,15 +100,21 @@ def setup(version: str = REAPER_VERSION, sha256: str | None = None, imgui: bool 
             print("[setup] missing system tools; install them with:\n  " + " ".join(cmd))
     if sha256 is None:
         sha256 = REAPER_SHA256 if version == REAPER_VERSION else ""
-    if not (REAPER_DIR / "reaper").exists():
+    current = installed_version()
+    if current is not None and current != version:
+        print(f"[setup] replacing cached REAPER {current} with {version}")
+        shutil.rmtree(REAPER_DIR.parent)
+        current = None
+    if current is None:
         print(f"[setup] downloading REAPER {version} (linux x86_64)" + ("" if sha256 else " without a checksum"))
         tar_path = CACHE / f"reaper{version}_linux_x86_64.tar.xz"
         fetch(reaper_url(version), tar_path, sha256)
         with tarfile.open(tar_path) as tar:
             tar.extractall(CACHE, filter="tar")
         tar_path.unlink(missing_ok=True)
+        VERSION_FILE.write_text(version + "\n")
     else:
-        print(f"[setup] REAPER already at {REAPER_DIR}")
+        print(f"[setup] REAPER {version} already at {REAPER_DIR}")
     for name, (url, filename, sha) in EXTENSIONS.items():
         if name == "ReaImGui" and not imgui:
             continue
