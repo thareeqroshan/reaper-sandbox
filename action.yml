@@ -24,7 +24,7 @@ inputs:
     description: "Name of the artifact that collects test results: renders, failure traces and summary.md (empty to skip)"
     default: reaper-sandbox-results
   pr-comment:
-    description: "On pull requests, post the test summary as a comment and keep it updated (`true` to turn on; needs `pull-requests: write`)"
+    description: "On pull requests (and manual runs on a branch with an open pull request), post the test summary as a comment and keep it updated (`true` to turn on; needs `pull-requests: write`)"
     default: "false"
   github-token:
     description: Token for the pull request comment
@@ -83,7 +83,7 @@ runs:
         overwrite: true
         if-no-files-found: ignore
     - name: Comment on the pull request
-      if: always() && inputs.pr-comment == 'true' && github.event_name == 'pull_request'
+      if: always() && inputs.pr-comment == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}

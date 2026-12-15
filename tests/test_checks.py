@@ -142,6 +142,67 @@ class MarkdownTest(unittest.TestCase):
         self.assertIn("<details open>", md)
 
 
+class PrCommentTest(unittest.TestCase):
+    """tools/pr_comment.py: one comment per workflow job, posted once and then updated."""
+
+    def setUp(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("pr_comment", ROOT / "tools" / "pr_comment.py")
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d)
+        (self.d / "summary.md").write_text("### ✅ reaper-sandbox test: 1 test: 1 passed in 1.0 s\n")
+        self.calls, self.comments = [], []
+
+        def api(method, url, token, body=None):
+            self.calls.append((method, url))
+            if method == "GET" and "/pulls?" in url:
+                return [{"number": 7}]
+            if method == "GET":
+                return list(self.comments)
+            if method == "POST":
+                self.comments.append({"id": 1, "body": body["body"], "html_url": "u"})
+                return self.comments[-1]
+            self.comments[0]["body"] = body["body"]
+            return self.comments[0]
+
+        self.mod.api = api
+
+    def run_with(self, event: dict, **env):
+        (self.d / "event.json").write_text(json.dumps(event))
+        base = {"SUMMARY_FILE": str(self.d / "summary.md"), "GITHUB_EVENT_PATH": str(self.d / "event.json"),
+                "GITHUB_REPOSITORY": "o/r", "GITHUB_WORKFLOW": "checks", "GITHUB_JOB": "checks", "GITHUB_RUN_ID": "9",
+                "GITHUB_TOKEN": "t", "ARTIFACT_URL": "https://example.invalid/a"}
+        old = dict(os.environ)
+        os.environ.update({**base, **env})
+        try:
+            from contextlib import redirect_stdout
+            import io
+
+            with redirect_stdout(io.StringIO()):
+                return self.mod.main()
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def test_posts_then_updates(self):
+        event = {"pull_request": {"number": 7, "head": {"sha": "abcdef123"}}}
+        self.assertEqual(self.run_with(event), 0)
+        self.assertEqual(self.run_with(event), 0)
+        self.assertEqual([m for m, _ in self.calls], ["GET", "POST", "GET", "PATCH"])
+        body = self.comments[0]["body"]
+        self.assertIn("<!-- reaper-sandbox: checks / checks -->", body)
+        self.assertIn("Commit abcdef1", body)
+        self.assertIn("[renders and traces](https://example.invalid/a)", body)
+
+    def test_manual_run_finds_the_branch_pull_request(self):
+        self.assertEqual(self.run_with({}, GITHUB_REF_TYPE="branch", GITHUB_REF_NAME="fix"), 0)
+        self.assertIn("head=o:fix", self.calls[0][1])
+        self.assertEqual(self.calls[-1][0], "POST")
+
+
 RPP = """<REAPER_PROJECT 0.1 "7.0" 0
   <TRACK
     NAME "Bass"
