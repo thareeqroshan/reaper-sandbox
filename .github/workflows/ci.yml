@@ -170,9 +170,16 @@ jobs:
           grep -q "before " /tmp/song-change/results/summary.md
           test -s /tmp/song-change/results/t_mix/renders/stems/Bass.wav
           test -s /tmp/song-change/results/t_mix/project.rpp
-          # accepting the change makes it pass
-          GITHUB_STEP_SUMMARY= reaper-sandbox test /tmp/song-change/checks -u --trace-dir /tmp/song-change/results
-          GITHUB_STEP_SUMMARY= reaper-sandbox test /tmp/song-change/checks --trace-dir /tmp/song-change/results
+          grep -q "FAIL t_mix: true peak song.wav" /tmp/song-change/out.txt
+          grep -q "snapshots: 2 changed, 2 unchanged" /tmp/song-change/out.txt
+          # accepting the change fixes the snapshots; the limits (true peak, loudness, clipping) still fail
+          set +e; GITHUB_STEP_SUMMARY= reaper-sandbox test /tmp/song-change/checks -u --trace-dir /tmp/song-change/results; set -e
+          set +e; GITHUB_STEP_SUMMARY= reaper-sandbox test /tmp/song-change/checks --trace-dir /tmp/song-change/results \
+            > /tmp/song-change/out2.txt 2>&1; rc=$?; set -e
+          cat /tmp/song-change/out2.txt
+          test "$rc" = 1
+          grep -q "snapshots: 4 unchanged" /tmp/song-change/out2.txt
+          if grep -q "FAIL t_mix: snapshot" /tmp/song-change/out2.txt; then exit 1; fi
       - name: Test runner (statuses, failure trace, JUnit, --lf)
         shell: bash
         run: |
