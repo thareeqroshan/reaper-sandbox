@@ -60,13 +60,14 @@ jobs:
 
       - name: Agent, render and test demos
         run: |
-          python tools/record_tape.py --file tools/tapes/agent.txt --out agent.json
+          cp -r examples/song /tmp/song
+          python tools/record_tape.py --cwd /tmp/song --file tools/tapes/agent.txt --out agent.json
           python tools/demo_gif.py --tape agent.json --title "an agent's commands, on a cloud runner with no screen" \
-            --shot agent.png --caption "agent.png: the session after the edit" --out docs/media/agent.gif
-          python tools/record_tape.py --file tools/tapes/render.txt --out render.json
+            --shot /tmp/song/agent.png --caption "agent.png: the session after the edit" --out docs/media/agent.gif
+          python tools/record_tape.py --cwd /tmp/song --file tools/tapes/render.txt --out render.json
           python tools/demo_gif.py --tape render.json --title "render and measure" \
-            --shot waveform.png --caption "waveform.png: the rendered mix" --out docs/media/render.gif
-          python tools/record_tape.py --file tools/tapes/test.txt --out test.json
+            --shot /tmp/song/waveform.png --caption "waveform.png: the rendered mix" --out docs/media/render.gif
+          python tools/record_tape.py --cwd /tmp/song --file tools/tapes/test.txt --out test.json
           python tools/demo_gif.py --tape test.json --title "test a project" --out docs/media/test.gif
       - name: Keep the raw recordings
         if: always()
@@ -75,8 +76,8 @@ jobs:
           name: demo-tapes
           path: |
             *.json
-            agent.png
-            waveform.png
+            /tmp/song/agent.png
+            /tmp/song/waveform.png
           if-no-files-found: ignore
 
       - name: Commit to the branch
