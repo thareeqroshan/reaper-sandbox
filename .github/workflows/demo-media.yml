@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       which:
-        description: "Which demos to record: all (without Claude), tapes (render, test), claude (needs an ANTHROPIC_API_KEY secret)"
+        description: "Which demos to record: all (without Claude), tapes (render, test), claude (needs an ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret)"
         type: choice
         options: [all, tapes, claude]
         default: all
@@ -73,11 +73,14 @@ jobs:
         if: inputs.which == 'claude'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           PROMPT: >-
             The bass in song.rpp is too loud. Turn it down 3 dB, add a soft pad track that plays the chords an
             octave higher, then render the mix and tell me how loud it is. Save a screenshot of REAPER as shot.png.
         run: |
-          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "::error::Add an ANTHROPIC_API_KEY repository secret"; exit 1; fi
+          if [ -z "$ANTHROPIC_API_KEY$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "::error::Add an ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token) repository secret"; exit 1
+          fi
           npm install -g -q @anthropic-ai/claude-code
           # a folder like a user's: their song, and AGENTS.md from this repo (reaper-sandbox is already set up)
           mkdir /tmp/my-song && cp examples/song/song.rpp AGENTS.md /tmp/my-song/
