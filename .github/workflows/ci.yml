@@ -150,6 +150,15 @@ jobs:
           test "$rc" = 2   # refuses to overwrite without --force
       - name: Dry render nulls against its input
         run: reaper-sandbox audio render --input sine.wav --out render/dry.wav --reference sine.wav --threshold -90
+      - name: TEMP probe config vars
+        shell: bash
+        run: |
+          B=~/.cache/reaper-sandbox/reaper_linux_x86_64/REAPER/reaper
+          strings -n 3 "$B" > /tmp/s.txt
+          for k in missfile errnowarn; do n=$(grep -n -m1 -x "$k" /tmp/s.txt | cut -d: -f1); sed -n "$((n-25)),$((n+25))p" /tmp/s.txt | tr '\n' ' '; echo; echo ----; done
+          reaper-sandbox session start probe
+          reaper-sandbox lua 'local t = {} for _, k in ipairs({"missfile","errnowarn","offlineinact","opencopyprompt","promptendrec","loadwarn","projloadwarn","splash","splash_options","nowarn","warnings","verchk"}) do local ok, v = reaper.get_config_var_string(k) t[#t+1] = k .. "=" .. tostring(ok) .. ":" .. tostring(v) end return table.concat(t, "  ")'
+          reaper-sandbox session stop probe
       - name: Headless hardening (no dialogs on a broken project, clean quit, nothing left running)
         shell: bash
         run: |

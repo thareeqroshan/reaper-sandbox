@@ -14,6 +14,9 @@ from dataclasses import dataclass
 NOT_A_DIALOG = re.compile(r"REAPER v\d|unsaved project|^REAPER \(loading\)|^JS:|^FX:|^VST|^CLAP|^Actions$|^Scanning |^Render|^Rendering")
 # prompts that are always safe to accept
 AUTO_ACCEPT = ("portable installation", "audio device")
+# prompts REAPER shows while loading a project with missing media or plug-ins: Escape leaves the media offline
+# and the plug-in out, which is what an unattended run wants, so they are dismissed at once instead of after a wait
+LOAD_PROMPTS = ("replace missing file", "project load warning")
 # REAPER's evaluation reminder: it only accepts input after a short countdown
 EVALUATION = ("about reaper", "evaluating")
 
@@ -64,6 +67,8 @@ def decide(title: str, waited: float, answer: str | None) -> Action:
             btn = answer[7:].strip().lower()
             return Action("keys", ("Escape",) if btn in ("cancel", "no") else ("Return",), note=f"pressed {btn}")
         return Action("type", ("Return",), text=answer, note=f"typed '{answer}'")
+    if any(k in low for k in LOAD_PROMPTS):
+        return Action("keys", ("Escape",), note="dismissed (media or plug-in missing)")
     if any(k in low for k in AUTO_ACCEPT):
         return Action("keys", ("Return",), note="auto-accepted")
     if waited < UNANSWERED_DELAY:
