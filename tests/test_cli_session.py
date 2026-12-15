@@ -24,7 +24,8 @@ class CliBase(unittest.TestCase):
         (home / "reaper_linux_x86_64").mkdir(parents=True)
         (home / "reaper_linux_x86_64" / "REAPER").symlink_to(FAKE)
         self.env = {**os.environ, "REAPER_SANDBOX_HOME": str(home), "REAPER_SANDBOX_SESSIONS": str(self.tmp / "sessions"),
-                    "PYTHONPATH": str(ROOT / "src"), "NO_COLOR": "1"}
+                    "PYTHONPATH": str(ROOT / "src"), "NO_COLOR": "1",
+                    "FAKE_REAPER_REALTIME": "1"}  # REAPER inherits this; the fake one then runs in real time
         self.env.pop("REAPER_SANDBOX_SESSION", None)
         self.addCleanup(lambda: self.rs("session", "stop", "--all"))
 
@@ -141,6 +142,30 @@ class CliEndToEndTest(CliBase):
         self.assertEqual(self.rs("lua", "1+1").stdout.strip(), "2")
         r = self.rs("session", "stop", "--all", "--json")
         self.assertEqual(sorted(json.loads(r.stdout)["stopped"]), ["a", "b"])
+
+    def test_render_one_shot(self):
+        rpp = self.tmp / "song.rpp"
+        rpp.write_text('<REAPER_PROJECT\n  <TRACK\n    NAME "Drums"\n  >\n  <TRACK\n    NAME "Bass"\n  >\n>\n')
+        r = self.rs("render", str(rpp), "--out", "mix")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "mix/song.wav")
+        self.assertTrue((self.tmp / "mix" / "song.wav").exists())
+        r = self.rs("render", str(rpp), "--stems", "--format", "flac", "--out", "stems", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        files = sorted(Path(f["path"]).name for f in json.loads(r.stdout)["files"])
+        self.assertEqual(files, ["Bass.flac", "Drums.flac"])
+        r = self.rs("render", str(rpp), "--out", "mix")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--force", r.stderr)
+        self.assertEqual(self.rs("render", str(rpp), "--out", "mix", "--force").returncode, 0)
+        self.assertEqual(json.loads(self.rs("session", "list", "--json").stdout)["sessions"], [])
+
+    def test_render_session_project(self):
+        self.start()
+        self.rs("lua", 'reaper.InsertTrackAtIndex(0, true) reaper.GetSetMediaTrackInfo_String(reaper.GetTrack(0, 0), "P_NAME", "Keys", true)')
+        r = self.rs("render", "--stems", "--regions", "--out", "out")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(Path(r.stdout.strip()).name, "Verse-Keys.wav")
 
     def test_start_twice_is_refused(self):
         self.start()
