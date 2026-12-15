@@ -45,7 +45,7 @@ Native runs need Linux x86_64 and Python 3.10+. On macOS, Windows or ARM, use th
    `reaper-sandbox setup --from reaper786_linux_x86_64.tar.xz`. It must match the pinned checksum.
 
 **Never** download REAPER or its extensions from a mirror, package cache, Docker layer, Git repository or any
-other unofficial copy, even if one looks trustworthy. REAPER's license forbids redistribution and an
+other unofficial copy, even if one looks trustworthy. REAPER's license does not allow sharing copies, and an
 unofficial copy fails the checksum anyway. Stop and ask instead. Work that doesn't need REAPER (reading
 code, writing Lua and tests) can continue meanwhile.
 
