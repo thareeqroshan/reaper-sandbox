@@ -16,7 +16,8 @@ class Isolation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, patch.object(sandbox, "run", side_effect=fake) as run:
             for n in range(3):
                 (Path(root) / f"t_{n}.lua").touch()
-            rc = cli.main(["test", root, "-j", "2", "--isolate", "--record", "run.mp4", "--timeout", "11"])
+            rc = cli.main(["test", root, "-j", "2", "--isolate", "--record", "run.mp4", "--timeout", "11",
+                           "--reaper-dir", str(Path(__file__).parent / "fake_reaper")])
             self.assertEqual(rc, 0)
             configs = [call.args[0] for call in run.call_args_list]
             self.assertEqual(len(configs), 3)

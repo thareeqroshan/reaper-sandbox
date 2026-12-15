@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import signal
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -28,7 +30,9 @@ def add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--plugins-dir", default=str(setup_env.PLUGINS_DIR))
     p.add_argument("--license", default=str(setup_env.LICENSE_PATH), help="reaper-license.rk to use (optional)")
     p.add_argument("--keep", action="store_true", help="keep the temp REAPER folder for inspection")
-    p.add_argument("--json", default="", metavar="FILE", help="also write the results as JSON")
+    p.add_argument("--json", nargs="?", const="-", default="", metavar="FILE",
+                   help="print the results as JSON on stdout (the readable report goes to stderr). "
+                        "--json FILE.json writes them to a file instead, as before")
     p.add_argument("--record", action="append", default=[], metavar="FILE",
                    help="record the virtual screen to FILE, .mp4 or .gif (repeatable); S.caption() text is burned in. Needs ffmpeg")
     p.add_argument("--fps", type=int, default=15, help="frames per second for --record")
@@ -80,10 +84,14 @@ def build_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("audio", help="test signals, offline renders through REAPER, analysis and null tests")
     asub = a.add_subparsers(dest="audio_cmd", required=True)
     an = asub.add_parser("analyze", help="loudness, peaks, clipping, silence, DC offset of a WAV, as JSON")
+    an.add_argument("--json", nargs="?", const="-", default="", metavar="FILE",
+                    help="JSON is always printed on stdout; --json FILE.json also writes it to a file")
     an.add_argument("file")
     an.add_argument("--spectrogram", default="", metavar="PNG")
     an.add_argument("--waveform", default="", metavar="PNG")
     sg = asub.add_parser("signal", help="write a test signal: sine, sweep, impulse, noise, pink, silence")
+    sg.add_argument("--json", nargs="?", const="-", default="", metavar="FILE",
+                    help="JSON is always printed on stdout; --json FILE.json also writes it to a file")
     sg.add_argument("kind")
     sg.add_argument("out")
     sg.add_argument("--seconds", type=float, default=2.0)
@@ -92,6 +100,8 @@ def build_parser() -> argparse.ArgumentParser:
     sg.add_argument("--freq", type=float, default=1000.0, help="sine frequency")
     sg.add_argument("--channels", type=int, default=2)
     nl = asub.add_parser("null", help="null test: subtract B from A; fails if the residual peak is above --threshold")
+    nl.add_argument("--json", nargs="?", const="-", default="", metavar="FILE",
+                    help="JSON is always printed on stdout; --json FILE.json also writes it to a file")
     nl.add_argument("a")
     nl.add_argument("b")
     nl.add_argument("--threshold", type=float, default=-90.0, help="dBFS (default -90)")
@@ -123,13 +133,33 @@ def parse_fx_params(items: list[str]) -> list[tuple[int, int, float]]:
             fi, p = left.split(":", 1)
             out.append((int(fi), int(p), float(v)))
         except ValueError:
-            raise SystemExit(f"--param must be FX:IDX=VALUE, got {item!r}")
+            raise cli_session.CliError(f"--param must be FX:IDX=VALUE, got {item!r}", cli_session.USAGE) from None
     return out
 
 
-def audio_main(args) -> int:
+def _wav(path: str):
+    """Read a WAV for the audio commands; a missing or unreadable file is a usage error."""
+    from . import audio
+
+    try:
+        return audio.read_wav(path)
+    except FileNotFoundError:
+        raise cli_session.CliError(f"file not found: {path}", cli_session.USAGE) from None
+    except (ValueError, OSError) as e:
+        raise cli_session.CliError(f"cannot read {path}: {e}", cli_session.USAGE) from None
+
+
+def _emit_audio(args, kind: str, data: dict) -> None:
+    """Audio commands always print JSON on stdout; --json FILE also writes it to FILE."""
     import json
 
+    text = json.dumps({"schema": f"reaper-sandbox/audio-{kind}/v{cli_session.JSON_SCHEMA}", **data}, indent=2)
+    print(text)
+    if getattr(args, "json", "") not in ("", "-") and kind != "render":
+        Path(args.json).write_text(text)
+
+
+def audio_main(args) -> int:
     from . import audio
 
     def pictures(wav: Path, res: dict) -> None:
@@ -139,77 +169,94 @@ def audio_main(args) -> int:
                 res[kind] = {"file": dest, "status": audio.picture(wav, dest, kind)}
 
     if args.audio_cmd == "signal":
-        x = audio.signal(args.kind, args.seconds, args.sr, args.level, args.freq, args.channels)
+        try:
+            x = audio.signal(args.kind, args.seconds, args.sr, args.level, args.freq, args.channels)
+        except ValueError as e:
+            raise cli_session.CliError(str(e), cli_session.USAGE) from None
         audio.write_wav(args.out, x, args.sr)
-        print(json.dumps({"file": args.out, **audio.analyze(x, args.sr)}, indent=2))
-        return 0
+        _emit_audio(args, "signal", {"file": args.out, **audio.analyze(x, args.sr)})
+        return cli_session.OK
     if args.audio_cmd == "analyze":
-        res = audio.analyze_file(args.file)
+        x, sr = _wav(args.file)
+        res = {"file": args.file, **audio.analyze(x, sr)}
         pictures(Path(args.file), res)
-        print(json.dumps(res, indent=2))
-        return 0
+        _emit_audio(args, "analyze", res)
+        return cli_session.OK
     if args.audio_cmd == "null":
-        a, _ = audio.read_wav(args.a)
-        b, _ = audio.read_wav(args.b)
+        a, _ = _wav(args.a)
+        b, _ = _wav(args.b)
         res = audio.null_test(a, b, args.threshold)
-        print(json.dumps(res, indent=2))
-        return 0 if res["passed"] else 1
+        _emit_audio(args, "null", res)
+        return cli_session.OK if res["passed"] else cli_session.CHECKS_FAILED
 
-    # render
+    # render: the analysis JSON goes to stdout, the run report to stderr
     tmp = Path(tempfile.mkdtemp(prefix="rs-audio-"))
-    if args.input:
-        inp = Path(args.input).resolve()
-        if not inp.exists():
-            print(f"error: file not found: {inp}", file=sys.stderr)
-            return 2
-    else:
-        inp = audio.write_wav(tmp / f"{args.signal}.wav", audio.signal(args.signal, args.seconds, 48000, -6.0, channels=2), 48000)
-    _, in_sr = audio.read_wav(inp)
-    args.srate = in_sr  # run and render at the input's rate, so nothing is resampled
-    installs = [sandbox.parse_install(s) for s in args.install]
-    fx = []
-    for j in map(Path, args.jsfx):
-        if not j.exists():
-            print(f"error: file not found: {j}", file=sys.stderr)
-            return 2
-        installs.append(sandbox.Install(j, "Effects/SandboxTarget"))
-        fx.append(f"JS:SandboxTarget/{j.name}")
-    fx += args.fx
-    out = Path(args.out).resolve()
-    out.parent.mkdir(parents=True, exist_ok=True)
-    lua = runners.render_harness(lib_path=sandbox.LUA_DIR / "sandbox.lua", input_wav=inp, fx=fx,
-                                 params=parse_fx_params(args.param), out_wav=out, srate=in_sr, tail_ms=args.tail,
-                                 float_out=args.float)
-    rc = report([sandbox.run(config(args, lua, installs, "render", ", ".join(fx) or "dry", 120))], args.json)
-    if not out.exists():
-        print(f"error: no render at {out}", file=sys.stderr)
-        return 1
-    res = {"input": audio.analyze_file(inp), "output": audio.analyze_file(out)}
-    pictures(out, res["output"])
-    if args.reference:
-        a, _ = audio.read_wav(out)
-        b, _ = audio.read_wav(args.reference)
-        res["null_test"] = audio.null_test(a, b, args.threshold)
-        rc = rc or (0 if res["null_test"]["passed"] else 1)
-    print(json.dumps(res, indent=2))
-    return rc
-
-
-def parse_env(items: list[str]) -> dict[str, str]:
     try:
-        return cli_session.parse_env(items)
-    except cli_session.CliError as e:
-        raise SystemExit(f"error: {e}") from None
+        if args.input:
+            inp = Path(args.input).resolve()
+            _, in_sr = _wav(str(inp))
+        else:
+            try:
+                sig = audio.signal(args.signal, args.seconds, 48000, -6.0, channels=2)
+            except ValueError as e:
+                raise cli_session.CliError(str(e), cli_session.USAGE) from None
+            inp, in_sr = audio.write_wav(tmp / f"{args.signal}.wav", sig, 48000), 48000
+        args.srate = in_sr  # run and render at the input's rate, so nothing is resampled
+        installs = _installs(args)
+        fx = []
+        for j in map(Path, args.jsfx):
+            if not j.exists():
+                raise cli_session.CliError(f"file not found: {j}", cli_session.USAGE)
+            installs.append(sandbox.Install(j, "Effects/SandboxTarget"))
+            fx.append(f"JS:SandboxTarget/{j.name}")
+        fx += args.fx
+        if args.reference:
+            _wav(args.reference)
+        out = Path(args.out).resolve()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        lua = runners.render_harness(lib_path=sandbox.LUA_DIR / "sandbox.lua", input_wav=inp, fx=fx,
+                                     params=parse_fx_params(args.param), out_wav=out, srate=in_sr, tail_ms=args.tail,
+                                     float_out=args.float)
+        t0 = time.monotonic()
+        run_json = args.json if args.json != "-" else ""
+        rc = report([sandbox.run(config(args, lua, installs, "render", ", ".join(fx) or "dry", 120))], run_json,
+                    "audio render", time.monotonic() - t0, human=sys.stderr)
+        if not out.exists():
+            cli_session.err(f"error: no render at {out}")
+            return rc or cli_session.CHECKS_FAILED
+        res = {"input": audio.analyze_file(inp), "output": audio.analyze_file(out)}
+        pictures(out, res["output"])
+        if args.reference:
+            a, _ = audio.read_wav(out)
+            b, _ = audio.read_wav(args.reference)
+            res["null_test"] = audio.null_test(a, b, args.threshold)
+            rc = rc or (cli_session.OK if res["null_test"]["passed"] else cli_session.CHECKS_FAILED)
+        _emit_audio(args, "render", {"ok": rc == 0, "exit_code": rc, "file": str(out), **res})
+        return rc
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+parse_env = cli_session.parse_env
 
 
 def parse_params(items: list[str]) -> list[tuple[int, float]]:
     out = []
     for item in items:
-        if "=" not in item:
-            raise SystemExit(f"--param must be IDX=VALUE, got {item!r}")
-        k, v = item.split("=", 1)
-        out.append((int(k), float(v)))
+        try:
+            k, v = item.split("=", 1)
+            out.append((int(k), float(v)))
+        except ValueError:
+            raise cli_session.CliError(f"--param must be IDX=VALUE, got {item!r}", cli_session.USAGE) from None
     return out
+
+
+def _installs(args) -> list[sandbox.Install]:
+    installs = [sandbox.parse_install(x) for x in args.install]
+    for inst in installs:
+        if not inst.src.exists():
+            raise cli_session.CliError(f"--install source not found: {inst.src}", cli_session.USAGE)
+    return installs
 
 
 def collect_tests(paths: list[str], filt: str = "") -> list[Path]:
@@ -220,7 +267,7 @@ def collect_tests(paths: list[str], filt: str = "") -> list[Path]:
         elif p.suffix == ".lua":
             files.append(p)
         else:
-            raise SystemExit(f"not a test file or folder: {p}")
+            raise cli_session.CliError(f"not a test file or folder: {p}", cli_session.USAGE)
     if filt:
         files = [f for f in files if filt in f.stem]
     return files
@@ -257,44 +304,107 @@ def config(args, startup_lua: str, installs, tag: str, label: str, default_timeo
     )
 
 
-def report(outputs: list[dict], json_path: str = "") -> int:
+def exit_code(outputs: list[dict], command: str = "") -> int:
+    """The exit code for one or more runs, by the fixed table in --help (worst problem wins):
+    a run that timed out (4), REAPER that exited or never started (3), a Lua error (5), a failed check (1),
+    no checks at all (1), else 0. For `test`, a test that raised is a failed test (1), as in pytest."""
+    statuses = [o["status"] for o in outputs]
+    if "timeout" in statuses:
+        return cli_session.TIMEOUT
+    if any(st != "done" for st in statuses):
+        return cli_session.ENVIRONMENT
+    checks = [c for o in outputs for c in o["result"].get("checks", [])]
+    if command != "test" and any(e.get("kind") == "lua" for o in outputs for e in o["result"].get("errors") or []):
+        return cli_session.SCRIPT_ERROR
+    if not checks or not all(c.get("ok") for c in checks):
+        return cli_session.CHECKS_FAILED
+    return cli_session.OK
+
+
+def report(outputs: list[dict], json_path: str = "", command: str = "", seconds: float | None = None,
+           human=None) -> int:
+    """Print the runs' checks and logs and return the exit code. json_path "-" prints JSON on stdout and the
+    readable report on stderr; any other path also writes the JSON there."""
+    import json
+
+    out_stream = human or (sys.stderr if json_path == "-" else sys.stdout)
     passed = failed = 0
-    ok_runs = True
     for out in outputs:
-        print(f"\n[{out['tag']}] status: {out['status']}")
-        ok_runs &= out["status"] == "done"
+        print(f"\n[{out['tag']}] status: {out['status']}", file=out_stream)
         for c in out["result"].get("checks", []):
             ok = bool(c.get("ok"))
             passed += ok
             failed += not ok
             det = f"  -- {c['detail']}" if c.get("detail") else ""
-            print(f"  {'PASS' if ok else 'FAIL'} {c.get('name')}{det}")
+            print(f"  {'PASS' if ok else 'FAIL'} {c.get('name')}{det}", file=out_stream)
         for line in out["result"].get("log", []):
-            print(f"  [log] {line}")
-    print(f"\n[summary] {passed} passed, {failed} failed" + ("" if ok_runs else " (a run did not finish)"))
+            print(f"  [log] {line}", file=out_stream)
+    rc = exit_code(outputs, command)
+    unfinished = any(o["status"] != "done" for o in outputs)
+    print(f"\n[summary] {passed} passed, {failed} failed" + (" (a run did not finish)" if unfinished else "")
+          + ("" if passed or failed or unfinished else " (no checks ran)"), file=out_stream)
     if json_path:
-        import json
-
-        Path(json_path).write_text(json.dumps({"passed": passed, "failed": failed, "runs": outputs}, indent=2))
-    return 0 if ok_runs and failed == 0 and passed > 0 else 1
+        data = {"schema": f"reaper-sandbox/run/v{cli_session.JSON_SCHEMA}", "command": command, "ok": rc == 0,
+                "exit_code": rc, "passed": passed, "failed": failed, "runs": outputs}
+        if seconds is not None:
+            data["seconds"] = round(seconds, 2)
+        text = json.dumps(data, indent=2)
+        if json_path == "-":
+            print(text)
+        else:
+            Path(json_path).write_text(text)
+    return rc
 
 
 def _interrupt(signum, frame):
     raise KeyboardInterrupt
 
 
+# Commands whose --json takes an optional FILE (the older one-shot commands, which wrote JSON to a file).
+OPTIONAL_JSON_FILE = {"jsfx", "reascript", "script", "test", "audio"}
+
+
+def fix_json_flag(argv: list[str]) -> list[str]:
+    """`--json` followed by anything but a FILE.json means JSON on stdout, so `jsfx --json fx.jsfx` keeps fx.jsfx
+    as the input file. `--json out.json` and `--json=out.json` still write a file, as in 0.1."""
+    cmd = next((a for a in argv if not a.startswith("-")), None)
+    if cmd not in OPTIONAL_JSON_FILE:
+        return argv
+    out = []
+    for i, a in enumerate(argv):
+        out.append(a)
+        if a == "--json":
+            nxt = argv[i + 1] if i + 1 < len(argv) else None
+            if nxt is None or nxt.startswith("-") or not nxt.lower().endswith(".json"):
+                out.append("-")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else list(argv)
+    args = build_parser().parse_args(fix_json_flag(argv))
     # a CI cancel (SIGTERM) or a closed terminal (SIGHUP) cleans up like Ctrl-C: REAPER and its display are stopped
     # and temp folders removed. A second Ctrl-C while stopping kills REAPER without waiting.
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _interrupt)
     try:
         return dispatch(args)
+    except cli_session.CliError as e:
+        cli_session.err(f"error: {e}")
+        if e.hint:
+            cli_session.err(f"  hint: {e.hint}")
+        return e.code
     except KeyboardInterrupt:
         sandbox.stop_all()
-        print("interrupted", file=sys.stderr)
+        cli_session.err("interrupted")
         return cli_session.INTERRUPTED
+
+
+def _existing_file(path: str) -> Path:
+    f = Path(path)
+    if not f.exists():
+        raise cli_session.CliError(f"file not found: {f}", cli_session.USAGE)
+    return f
 
 
 def dispatch(args) -> int:
@@ -303,67 +413,71 @@ def dispatch(args) -> int:
     if args.cmd == "setup":
         return setup_env.setup(args.reaper_version, args.sha256, imgui=not args.no_imgui, apt=args.apt)
     if args.cmd == "doctor":
-        return setup_env.doctor()
-    if args.cmd == "audio" and args.audio_cmd != "render":
-        return audio_main(args)
-
-    lib = sandbox.LUA_DIR / "sandbox.lua"
-    installs = [sandbox.parse_install(s) for s in args.install]
-    for inst in installs:
-        if not inst.src.exists():
-            print(f"error: --install source not found: {inst.src}", file=sys.stderr)
-            return 2
-
-    if args.cmd in ("jsfx", "reascript", "script"):
-        f = Path(args.file)
-        if not f.exists():
-            print(f"error: file not found: {f}", file=sys.stderr)
-            return 2
-
+        return cli_session.OK if setup_env.doctor() == 0 else cli_session.ENVIRONMENT
     if args.cmd == "audio":
         return audio_main(args)
+    if not (Path(args.reaper_dir) / "reaper").exists():
+        raise cli_session.CliError(f"REAPER is not installed (looked in {args.reaper_dir})", cli_session.ENVIRONMENT,
+                                   "install it with: reaper-sandbox setup")
+
+    lib = sandbox.LUA_DIR / "sandbox.lua"
+    installs = _installs(args)
+    t0 = time.monotonic()
+
+    def finish(outputs: list[dict]) -> int:
+        return report(outputs, args.json, args.cmd, time.monotonic() - t0)
 
     if args.cmd == "jsfx":
+        f = _existing_file(args.file)
+        params = parse_params(args.param)
         installs.append(sandbox.Install(f, "Effects/SandboxTarget"))
         probe_name, probe_sections = "", []
         probed = sandbox.jsfx_probe_source(f.read_text(encoding="utf-8", errors="replace"))
-        if probed is not None:
-            probe_src, probe_sections = probed
-            probe = Path(tempfile.mkdtemp(prefix="rs-probe-")) / f"{f.stem}.sandbox-probe.jsfx"
-            probe.write_text(probe_src, encoding="utf-8")
-            installs.append(sandbox.Install(probe, "Effects/SandboxTarget"))
-            probe_name = f"SandboxTarget/{probe.name}"
-        lua = runners.jsfx_harness(
-            lib_path=lib, jsfx_name=f"SandboxTarget/{f.name}", params=parse_params(args.param),
-            duration=args.duration, shot_name=args.shot,
-            eval_lua=Path(args.eval).resolve() if args.eval else None, probe_name=probe_name, probe_sections=probe_sections,
-            sliders=sandbox.jsfx_slider_count(f),
-        )
-        return report([sandbox.run(config(args, lua, installs, "jsfx", str(f), 90))], args.json)
+        probe_dir = Path(tempfile.mkdtemp(prefix="rs-probe-"))
+        try:
+            if probed is not None:
+                probe_src, probe_sections = probed
+                probe = probe_dir / f"{f.stem}.sandbox-probe.jsfx"
+                probe.write_text(probe_src, encoding="utf-8")
+                installs.append(sandbox.Install(probe, "Effects/SandboxTarget"))
+                probe_name = f"SandboxTarget/{probe.name}"
+            lua = runners.jsfx_harness(
+                lib_path=lib, jsfx_name=f"SandboxTarget/{f.name}", params=params,
+                duration=args.duration, shot_name=args.shot,
+                eval_lua=Path(args.eval).resolve() if args.eval else None, probe_name=probe_name,
+                probe_sections=probe_sections, sliders=sandbox.jsfx_slider_count(f),
+            )
+            return finish([sandbox.run(config(args, lua, installs, "jsfx", str(f), 90))])
+        finally:
+            shutil.rmtree(probe_dir, ignore_errors=True)
 
     if args.cmd == "reascript":
+        f = _existing_file(args.file)
         lua = runners.reascript_harness(
             lib_path=lib, script_path=f.resolve(), setup_path=Path(args.setup).resolve() if args.setup else None,
             wait_sec=args.wait, shot_name=args.shot, shot_title=args.shot_title,
         )
-        return report([sandbox.run(config(args, lua, installs, "reascript", str(f), 90))], args.json)
+        return finish([sandbox.run(config(args, lua, installs, "reascript", str(f), 90))])
 
     if args.cmd == "script":
+        f = _existing_file(args.file)
         lua = runners.script_harness(lib_path=lib, script_path=f.resolve())
-        return report([sandbox.run(config(args, lua, installs, "script", str(f), 120))], args.json)
+        return finish([sandbox.run(config(args, lua, installs, "script", str(f), 120))])
 
     # test suite
     tests = collect_tests(args.paths, args.filter)
     if not tests:
-        print("error: no test files found", file=sys.stderr)
-        return 2
+        raise cli_session.CliError("no test files found", cli_session.USAGE,
+                                   "test files are named t_*.lua or test_*.lua and return function(S)")
     shards = [[test] for test in tests] if args.isolate else shard(tests, args.jobs)
     workers = min(len(shards), max(1, args.jobs))
     lua = runners.suite_harness(suite_lua=sandbox.LUA_DIR / "suite.lua")
+    env = parse_env(args.env)
 
     def one(i_files):
         i, files = i_files
         cfg = config(args, lua, installs, f"shard-{i}", ", ".join(p.stem for p in files), 60 + 60 * len(files))
+        cfg.env = dict(env)
         # Multiple processes can request the same filename. Keep their artifacts separate.
         if len(shards) > 1:
             if cfg.shots_dir:
@@ -378,8 +492,8 @@ def dispatch(args) -> int:
         except KeyboardInterrupt:
             sandbox.stop_all()  # the workers see REAPER gone and return, so the pool can close
             raise
-    print(f"\n{len(tests)} test file(s) across {len(shards)} REAPER instance(s)")
-    return report(outputs, args.json)
+    cli_session.err(f"\n{len(tests)} test file(s) across {len(shards)} REAPER instance(s)")
+    return finish(outputs)
 
 
 if __name__ == "__main__":

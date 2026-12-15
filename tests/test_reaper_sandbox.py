@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,7 +126,7 @@ class TestHelpers(unittest.TestCase):
     def test_params_and_env(self):
         self.assertEqual(cli.parse_params(["0=6", "3=-1.5"]), [(0, 6.0), (3, -1.5)])
         self.assertEqual(cli.parse_env(["A=b=c"]), {"A": "b=c"})
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(cli.cli_session.CliError):
             cli.parse_params(["6"])
 
     def test_copy_install_brings_imports_and_scripts(self):
@@ -224,7 +224,7 @@ class TestEndToEnd(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             out_json = Path(d) / "r.json"
             buf = io.StringIO()
-            with redirect_stdout(buf):
+            with redirect_stdout(buf), redirect_stderr(buf):
                 rc = cli.main([*args, "--reaper-dir", str(FAKE), "--plugins-dir", "/nonexistent",
                                "--shots-dir", str(Path(d) / "shots"), "--json", str(out_json), "--timeout", "30"])
             data = json.loads(out_json.read_text()) if out_json.exists() else {}
@@ -270,7 +270,7 @@ class TestEndToEnd(unittest.TestCase):
             bad = Path(d) / "bad.lua"
             bad.write_text("reaper.defer(function() error('boom in defer') end)\n")
             rc, out, _ = self.run_cli("reascript", str(bad), "--wait", "0.3")
-            self.assertEqual(rc, 1, out)
+            self.assertEqual(rc, 5, out)  # a Lua error
             self.assertIn("boom in defer", out)
 
     def test_suite_runs_sharded_with_installs_and_env(self):
@@ -302,8 +302,9 @@ class TestEndToEnd(unittest.TestCase):
             h = Path(d) / "h.lua"
             h.write_text("local S = ...\nlocal function spin() S.defer(spin) end\nspin()\n")  # never finishes
             with redirect_stdout(io.StringIO()) as buf:
-                rc = cli.main(["script", str(h), "--reaper-dir", str(FAKE), "--plugins-dir", "/x", "--timeout", "3"])
-            self.assertEqual(rc, 1)
+                rc = cli.main(["script", str(h), "--reaper-dir", str(FAKE), "--plugins-dir", "/x", "--timeout", "3",
+                               "--env", "FAKE_REAPER_REALTIME=1"])
+            self.assertEqual(rc, 4)  # timeout
 
 
 if __name__ == "__main__":

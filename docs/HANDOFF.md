@@ -166,7 +166,7 @@ for p in projects/*.rpp; do
 done
 ```
 
-### One-shot tools (older commands, unchanged)
+### One-shot tools
 
 | Command | What it does |
 | --- | --- |
@@ -192,7 +192,7 @@ Real REAPER `audio analyze` of the rendered mix above (two -12 dBFS sines summed
 }
 ```
 
-### Exit codes (session, lua, state, render)
+### Exit codes (every command)
 
 | Code | Meaning |
 | --- | --- |
@@ -205,6 +205,29 @@ Real REAPER `audio analyze` of the rendered mix above (two -12 dBFS sines summed
 | 130 | interrupted (Ctrl-C) |
 
 `--json` output always has a `schema` field such as `reaper-sandbox/lua/v1`. Data goes to stdout, and messages and hints go to stderr.
+
+The one-shot commands (`jsfx`, `reascript`, `script`, `test`, `audio render`) follow the same table. A timeout is 4,
+REAPER exiting is 3, a Lua error in the script under test is 5 and a failed check is 1. A run with no checks at
+all is also 1. In `test`, a test that raises counts as a failed test (1), as in pytest. `doctor` exits 3 when
+something is missing.
+
+`--json` on a one-shot command prints `reaper-sandbox/run/v1` on stdout (`command`, `ok`, `exit_code`, `passed`,
+`failed`, `runs`, `seconds`), and the readable report moves to stderr. `--json out.json` still writes the same JSON to
+a file, as in 0.1. The `audio` commands always print JSON (`reaper-sandbox/audio-analyze/v1` and so on).
+
+### What REAPER sees, and how it stops
+
+- REAPER inherits only `PATH`, the locale (`LANG`, `LC_*`), `TZ`, `TMPDIR` and the user name from your shell.
+  Tokens, keys and the like stay out. Pass anything else with `--env KEY=VALUE`, or `--env KEY` to pass your shell's
+  value. (Since 0.2. Before that REAPER saw the whole environment.)
+- Each run's `reaper.ini` turns off the update check and plug-in scans. REAPER has no setting that stops the
+  missing-media prompt or the "Project Load Warning" for missing plug-ins, so both are dismissed the moment they
+  appear (media stays offline, the plug-in is left out) and printed as `warning:` lines. A project with both
+  problems opens in about 3 seconds. Any other dialog is answered after 8 seconds as a fallback, also with a
+  `warning:` line.
+- When a run ends, REAPER is asked to quit and closes on its own. If it does not, it is stopped after 3 seconds.
+  Ctrl-C, a cancelled CI job (SIGTERM) or a closed terminal also stop REAPER and delete its temp folder. Press
+  Ctrl-C twice to stop it without waiting.
 
 ## 5. Python library
 
@@ -264,8 +287,6 @@ Errors: `SessionError` (base), `SessionNotFound`, `SessionTimeout`, `LuaError` (
 - **Plugins:** JSFX and REAPER's own plugins work. VST3, CLAP and LV2 folders are not scanned yet. iLok and
   dongle-protected plugins cannot work on Linux or in containers.
 - No live audio input. Recording is replaced by inserting files and rendering offline.
-- The older one-shot commands (`jsfx`, `test`, `audio`, ...) do not yet follow the new exit codes, and their `--json`
-  option writes to a file rather than printing to stdout.
 - Screen recording (`--record`) exists only for one-shot runs, not for live sessions.
 - Lua runs with the user's own permissions. Only run trusted code.
 - Offering REAPER as a hosted service for other people should be checked with Cockos first. Users bring their own REAPER licence.
@@ -305,3 +326,18 @@ From CI runs on real REAPER (open the run, then the "Artifacts" box, artifact `s
 
 To regenerate the demo media, run the `demo-media` workflow by hand from the Actions tab.
 For terminal recordings of the tour, record the transcript in section 4 with a tool such as asciinema or vhs on a machine with REAPER set up.
+
+## 10. Changes since the docs were written (for the docs pass)
+
+The pages in `docs/` were written against 0.1. These changes landed after them:
+
+- **0.2: host environment** (`docs/cli.md` shared options, `docs/sessions.md` environment variables):
+  REAPER no longer sees your whole environment, only `PATH`, locale, `TZ`, `TMPDIR` and the user name. `--env KEY`
+  (no value) passes your shell's value. Scripts that read e.g. `GITHUB_WORKSPACE` need `--env GITHUB_WORKSPACE`.
+- **0.2: clean stop and dialogs** (`docs/limits.md`, `docs/troubleshooting.md`): see "What REAPER sees, and how it
+  stops" above. Missing media and missing plug-ins print `warning: dialog ... dismissed` lines instead of an 8 s wait.
+- **0.2: one-shot exit codes and JSON** (`docs/output.md` table rows for `jsfx`/`reascript`/`script`/`test`/`audio
+  render` and the "Exit codes for session, lua, state and render" heading; `docs/cli.md` shared `--json FILE` row;
+  `docs/tests.md` example): the exit-code table now covers every command, `--json` alone prints JSON on stdout,
+  `--json FILE.json` still writes a file. `audio render` prints only JSON on stdout (the run report is on stderr).
+
