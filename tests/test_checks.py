@@ -189,6 +189,8 @@ class ChecksEndToEndTest(unittest.TestCase):
         rc, out = self.run_test("--json", "out.json", env={"GITHUB_STEP_SUMMARY": str(summary)})
         self.assertEqual(rc, 1, out)
         self.assertIn("snapshot song  -- 0:00-0:03 loudness +3.0 dB", out)
+        self.assertIn("snapshots: 2 changed, 0 unchanged", out)
+        self.assertIn("accept intended changes: reaper-sandbox test checks -u", out)
         md = (self.d / "test-results" / "summary.md").read_text()
         self.assertIn("❌ snapshot song", md)
         self.assertEqual(summary.read_text().strip(), md.strip())
@@ -199,6 +201,7 @@ class ChecksEndToEndTest(unittest.TestCase):
         self.assertEqual(snap["data"]["status"], "changed")
         rc, out = self.run_test("-u")
         self.assertEqual(rc, 0, out)
+        self.assertIn("snapshots: 2 updated, 0 unchanged", out)
         self.assertEqual(self.run_test()[0], 0)
 
     def test_limits_fail_and_ci_needs_snapshots(self):

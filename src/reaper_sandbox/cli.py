@@ -694,6 +694,15 @@ def run_tests(args, installs: list[sandbox.Install], t0: float) -> int:
     human.write(f"\n{harness.summary(results, secs)} ({len(shards)} REAPER instance{'s' if len(shards) != 1 else ''})\n")
     if args.exitfirst and len(results) < len(tests):
         human.write(f"stopped at the first failure (-x): {len(tests) - len(results)} test(s) not run\n")
+    snaps = harness.snapshot_counts(results)
+    if snaps:
+        order = ("written", "updated", "changed", "missing")
+        human.write("snapshots: " + ", ".join(f"{snaps[k]} {k}" for k in order if snaps.get(k)) +
+                    (", " if any(snaps.get(k) for k in order) else "") + f"{snaps.get('unchanged', 0)} unchanged\n")
+        if snaps.get("written") or snaps.get("updated"):
+            human.write("commit the snapshot files so CI compares against them\n")
+        if snaps.get("changed") or snaps.get("missing"):
+            human.write("accept intended changes: reaper-sandbox test " + " ".join(args.paths) + " -u\n")
     if any(t["status"] in harness.FAILED for t in results):
         human.write("rerun the failures: reaper-sandbox test " + " ".join(args.paths) + " --lf\n")
     human.flush()

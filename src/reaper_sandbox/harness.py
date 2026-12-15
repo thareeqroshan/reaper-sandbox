@@ -133,6 +133,19 @@ def junit_xml(tests: list[dict], seconds: float, name: str = "reaper-sandbox") -
     return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(suite, encoding="unicode") + "\n"
 
 
+def snapshot_counts(tests: list[dict]) -> dict[str, int]:
+    """How the snapshot comparisons in a run came out: written, updated, changed, missing, unchanged
+    (identical or within tolerance). Snapshot checks are the ones whose data came from `audio snapshot`."""
+    out: dict[str, int] = {}
+    for t in tests:
+        for c in t["checks"]:
+            d = c.get("data")
+            if isinstance(d, dict) and "snapshot" in d and "status" in d:
+                k = "unchanged" if d["status"] in ("identical", "within_tolerance") else d["status"]
+                out[k] = out.get(k, 0) + 1
+    return out
+
+
 MARKS = {"passed": "✅", "failed": "❌", "error": "💥", "skipped": "⏭️", "xfailed": "➖", "xpassed": "⚠️"}
 
 
