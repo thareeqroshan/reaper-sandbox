@@ -1,4 +1,5 @@
 import sys
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,9 +12,14 @@ from reaper_sandbox import cli, sandbox
 class Isolation(unittest.TestCase):
     def test_isolate_has_one_run_and_destination_per_file(self):
         def fake(cfg):
-            return {"status": "done", "tag": cfg.tag, "result": {"checks": [{"ok": True}]}}
+            tests = [{"name": Path(f).stem, "file": f, "status": "passed", "check_from": 1, "check_to": 1}
+                     for f in cfg.env["REAPER_SANDBOX_TESTS"].splitlines()]
+            return {"status": "done", "tag": cfg.tag, "result": {"checks": [{"ok": True}], "tests": tests}}
 
         with tempfile.TemporaryDirectory() as root, patch.object(sandbox, "run", side_effect=fake) as run:
+            cwd = os.getcwd()
+            os.chdir(root)
+            self.addCleanup(os.chdir, cwd)
             for n in range(3):
                 (Path(root) / f"t_{n}.lua").touch()
             rc = cli.main(["test", root, "-j", "2", "--isolate", "--record", "run.mp4", "--timeout", "11",

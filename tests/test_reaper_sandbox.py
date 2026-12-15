@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -224,6 +225,9 @@ class TestEndToEnd(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             out_json = Path(d) / "r.json"
             buf = io.StringIO()
+            cwd = os.getcwd()
+            os.chdir(d)  # the test command writes test-results/ and .reaper-sandbox/ here
+            self.addCleanup(os.chdir, cwd)
             with redirect_stdout(buf), redirect_stderr(buf):
                 rc = cli.main([*args, "--reaper-dir", str(FAKE), "--plugins-dir", "/nonexistent",
                                "--shots-dir", str(Path(d) / "shots"), "--json", str(out_json), "--timeout", "30"])

@@ -662,6 +662,7 @@ def run(cfg: RunConfig) -> dict:
     """One sandboxed REAPER run. Returns {"tag", "status", "result": {"checks": [...], "log": [...]}}."""
     inst = Instance(cfg)
     status = "not started"
+    trace = None
     result: dict = {"checks": [], "log": []}
     try:
         inst.start()
@@ -687,6 +688,12 @@ def run(cfg: RunConfig) -> dict:
             tail = (inst.out / "reaper.log").read_text(errors="replace")[-2000:]
             result["log"].append(f"no result.json; REAPER output tail:\n{tail}")
         inst.collect_shots()
+        if (inst.out / "trace").is_dir():  # failure traces from the test runner (lua/suite.lua)
+            trace = Path(tempfile.mkdtemp(prefix="rs-trace-"))
+            shutil.copytree(inst.out / "trace", trace, dirs_exist_ok=True)
     finally:
         inst.stop()
-    return {"tag": cfg.tag, "status": status, "result": result}
+    out = {"tag": cfg.tag, "status": status, "result": result}
+    if trace is not None:
+        out["trace"] = str(trace)
+    return out

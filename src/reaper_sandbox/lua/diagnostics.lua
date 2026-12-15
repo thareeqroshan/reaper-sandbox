@@ -49,7 +49,7 @@ function S.check(name, ok, detail)
 end
 
 local function publish()
-  local data = {checks=S.checks, log=S.logs, errors=errors, console=console,
+  local data = {checks=S.checks, log=S.logs, errors=errors, console=console, tests=S.tests,
                 console_truncated=truncated, failure_screenshot=screenshot}
   local path = S.OUT .. "/result.json"
   local f = assert(io.open(path .. ".tmp", "w"))

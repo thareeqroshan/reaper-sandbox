@@ -150,6 +150,32 @@ jobs:
           test "$rc" = 2   # refuses to overwrite without --force
       - name: Dry render nulls against its input
         run: reaper-sandbox audio render --input sine.wav --out render/dry.wav --reference sine.wav --threshold -90
+      - name: Test runner (statuses, failure trace, JUnit, --lf)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p harness-t
+          echo "return function(S) S.check('ok', true) end" > harness-t/t_pass.lua
+          echo "return function(S) S.new_track('Left behind') S.check('one is two', 1 == 2, 'expected 2') end" > harness-t/t_fail.lua
+          echo "return function(S) S.skip('needs SWS') end" > harness-t/t_skip.lua
+          echo "return function(S) S.xfail('known') S.check('broken', false) end" > harness-t/t_xfail.lua
+          set +e; reaper-sandbox test harness-t --junit harness-t/report.xml --json > harness-t/run.json; rc=$?; set -e
+          test "$rc" = 1
+          ls -l test-results/t_fail
+          grep -q "Left behind" test-results/t_fail/project.rpp
+          test -s test-results/t_fail/screen.png
+          grep -q "one is two" test-results/t_fail/log.txt
+          python - <<'PY'
+          import json
+          from xml.etree import ElementTree as ET
+          d = json.load(open("harness-t/run.json"))
+          st = {t["name"]: t["status"] for t in d["tests"]}
+          assert st == {"t_pass": "passed", "t_fail": "failed", "t_skip": "skipped", "t_xfail": "xfailed"}, st
+          s = ET.parse("harness-t/report.xml").getroot()
+          assert (s.get("tests"), s.get("failures"), s.get("skipped")) == ("4", "1", "2"), s.attrib
+          PY
+          set +e; reaper-sandbox test harness-t --lf 2>&1 | tee harness-t/lf.txt; set -e
+          grep -q "1 test: 1 failed" harness-t/lf.txt
       - name: Headless hardening (no dialogs on a broken project, clean quit, nothing left running)
         shell: bash
         run: |

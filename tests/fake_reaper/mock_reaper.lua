@@ -39,6 +39,7 @@ local gmem = {}
 
 reaper = {}
 function reaper.gmem_attach(_) end
+function reaper.RecursiveCreateDirectory(p) os.execute('mkdir -p "' .. p .. '"') return 1 end
 function reaper.gmem_write(i, v) gmem[i] = v end
 function reaper.gmem_read(i) return gmem[i] or 0 end
 function reaper.OnPlayButton() end
