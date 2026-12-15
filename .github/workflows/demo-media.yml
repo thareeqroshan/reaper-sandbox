@@ -81,29 +81,32 @@ jobs:
           sudo mkdir -p /etc/apt/keyrings
           curl -fsSL https://repo.charm.sh/apt/gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/charm.gpg
           echo "deb [signed-by=/etc/apt/keyrings/charm.gpg] https://repo.charm.sh/apt/ * *" | sudo tee /etc/apt/sources.list.d/charm.list
-          sudo apt-get update -qq && sudo apt-get install -y -qq vhs ttyd >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq vhs ttyd gifsicle >/dev/null
           # a folder like a user's: their song and AGENTS.md (reaper-sandbox is already set up)
           mkdir ~/my-song && cp examples/song/song.rpp AGENTS.md ~/my-song/
-          # skip Claude Code's first-run screens, and let it run commands without asking
+          # skip Claude Code's first-run screens, and allow its tools without asking
           python - <<'PY'
           import json, os, pathlib
           home = pathlib.Path.home()
           key = os.environ["ANTHROPIC_API_KEY"]
           cfg = {
-              "hasCompletedOnboarding": True, "theme": "dark", "bypassPermissionsModeAccepted": True,
+              "hasCompletedOnboarding": True, "theme": "dark",
               "customApiKeyResponses": {"approved": [key[-20:]], "rejected": []},
               "projects": {str(home / "my-song"): {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}},
           }
           (home / ".claude.json").write_text(json.dumps(cfg))
           (home / ".claude").mkdir(exist_ok=True)
-          (home / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}))
+          (home / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"allow": [
+              "Bash", "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "WebFetch", "WebSearch"]}}))
           PY
           if [ "${{ inputs.which }}" = claude-check ]; then
             vhs tools/tapes/claude-check.tape
           else
             vhs tools/tapes/claude.tape
             python tools/append_shot.py --gif claude-tui.gif --shot ~/my-song/shot.png \
-              --caption "shot.png, the screenshot Claude saved" --out docs/media/claude.gif
+              --caption "shot.png, the screenshot Claude saved" --out end.gif
+            gifsicle --merge claude-tui.gif end.gif -O2 -o docs/media/claude.gif
+            ls -la docs/media/claude.gif
           fi
       - name: Keep the raw recordings
         if: always()

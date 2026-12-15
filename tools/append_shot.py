@@ -1,19 +1,20 @@
-"""Add a final frame to a GIF: a screenshot, centred, with a caption. Needs Pillow.
+"""Make the closing frame for a recorded GIF: a screenshot, centred, with a caption, as a one-frame GIF the size
+of the recording. Join them with gifsicle (it keeps the recording's frames as they are). Needs Pillow.
 
-    python tools/append_shot.py --gif claude-tui.gif --shot shot.png --caption "..." --out docs/media/claude.gif
+    python tools/append_shot.py --gif claude-tui.gif --shot shot.png --caption "..." --out end.gif
+    gifsicle --merge claude-tui.gif end.gif -O2 -o docs/media/claude.gif
 """
 
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageSequence
+from PIL import Image, ImageDraw, ImageFont
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--gif", required=True)
+    p.add_argument("--gif", required=True, help="the recording (only its size and background are read)")
     p.add_argument("--shot", required=True)
     p.add_argument("--caption", default="")
     p.add_argument("--hold", type=int, default=5000, help="ms to show the screenshot")
@@ -21,12 +22,8 @@ def main() -> None:
     a = p.parse_args()
 
     src = Image.open(a.gif)
-    frames, durs = [], []
-    for f in ImageSequence.Iterator(src):
-        frames.append(f.convert("RGB"))
-        durs.append(f.info.get("duration", 80))
-    w, h = frames[0].size
-    bg = frames[-1].getpixel((4, h - 4))
+    w, h = src.size
+    bg = src.convert("RGB").getpixel((4, h - 4))
     end = Image.new("RGB", (w, h), bg)
     d = ImageDraw.Draw(end)
     try:
@@ -40,13 +37,8 @@ def main() -> None:
     end.paste(shot, (x, y))
     tw = d.textlength(a.caption, font=font)
     d.text(((w - tw) // 2, y + shot.height + 18), a.caption, font=font, fill=(230, 230, 230))
-    frames.append(end)
-    durs.append(a.hold)
-    durs[-2] = max(durs[-2], 3000)
-    pal = [f.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE) for f in frames]
-    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    pal[0].save(a.out, save_all=True, append_images=pal[1:], duration=durs, loop=0, optimize=True, disposal=1)
-    print(f"{a.out}: {len(frames)} frames, {Path(a.out).stat().st_size // 1024} KB")
+    end.quantize(colors=256).save(a.out, duration=a.hold)
+    print(f"{a.out}: closing frame {w}x{h}")
 
 
 if __name__ == "__main__":

@@ -17,4 +17,4 @@ Type "The bass in song.rpp is too loud. Turn it down 3 dB, add a soft pad that p
 Sleep 1s
 Enter
 Wait+Screen /LUFS/
-Sleep 25s
+Sleep 30s
