@@ -9,19 +9,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./
         with:
-          run: doctor
+          run: test examples/song/checks -u -v
           shots-artifact: ""
           results-artifact: ""
-      - shell: bash
+      - if: always()
+        shell: bash
         run: |
-          set -euo pipefail
-          reaper-sandbox session start
-          reaper-sandbox lua 'local tr = reaper.GetTrack(0,0) or (function() reaper.InsertTrackAtIndex(0,true) return reaper.GetTrack(0,0) end)() local fx = reaper.TrackFX_AddByName(tr, "ReaSynth", false, -1) local t = {} for p = 0, reaper.TrackFX_GetNumParams(tr, fx) - 1 do local _, n = reaper.TrackFX_GetParamName(tr, fx, p, "") t[#t+1] = p .. "=" .. n end reaper.DeleteTrack(tr) return table.concat(t, ", ")'
-          reaper-sandbox lua --file tools/make_example_song.lua
-          reaper-sandbox session save /tmp/song.rpp
-          reaper-sandbox session stop
-          echo "-----BEGIN RPP-----"; base64 -w 0 /tmp/song.rpp; echo; echo "-----END RPP-----"
-          reaper-sandbox render /tmp/song.rpp --out /tmp/mix
-          reaper-sandbox audio analyze /tmp/mix/song.wav
-          reaper-sandbox render /tmp/song.rpp --stems --out /tmp/stems
-          for f in /tmp/stems/*.wav; do reaper-sandbox audio analyze "$f" | grep -E '"file"|lufs|peak'; done
+          cat test-results/summary.md || true
+          echo "-----BEGIN SNAP-----"; tar -C examples/song/checks -cz snapshots | base64 -w 0; echo; echo "-----END SNAP-----"

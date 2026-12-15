@@ -34,7 +34,7 @@ local function track(name, vol_db, pan, settings, notes)
   return tr
 end
 
--- Am F C G, two bars each... one bar each, played twice
+-- Am F C G, one bar each, twice; the lead comes in for the second half
 local roots = { 45, 41, 48, 43 }
 local chords = { { 57, 60, 64 }, { 53, 57, 60 }, { 55, 60, 64 }, { 55, 59, 62 } }
 local bass, pads, lead = {}, {}, {}
@@ -48,9 +48,9 @@ for i, p in ipairs(melody) do
   lead[#lead + 1] = { 16 + (i - 1) * 2, 1.5, p, 100 }
 end
 
-track("Bass", -6, 0, { attack = 0.0, decay = 0.2, ["square"] = 0.0, ["saw"] = 0.6 }, bass)
-track("Chords", -14, -0.3, { attack = 0.3, release = 0.4, ["triangle"] = 0.8 }, pads)
-track("Lead", -12, 0.3, { attack = 0.05, ["square"] = 0.5 }, lead)
+track("Bass", 0, 0, { attack = 0.0, decay = 0.2, ["square"] = 0.0, ["saw"] = 0.6 }, bass)
+track("Chords", -6, -0.3, { attack = 0.3, release = 0.4, ["triangle"] = 0.8 }, pads)
+track("Lead", -4, 0.3, { attack = 0.05, ["square"] = 0.5 }, lead)
 reaper.TrackFX_AddByName(reaper.GetMasterTrack(0), "ReaEQ", false, -1)
 reaper.UpdateArrange()
 return reaper.CountTracks(0)
