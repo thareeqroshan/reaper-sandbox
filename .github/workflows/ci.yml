@@ -150,6 +150,56 @@ jobs:
           test "$rc" = 2   # refuses to overwrite without --force
       - name: Dry render nulls against its input
         run: reaper-sandbox audio render --input sine.wav --out render/dry.wav --reference sine.wav --threshold -90
+      - name: Headless hardening (no dialogs on a broken project, clean quit, nothing left running)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p hardening
+          # a project whose media file and JSFX are both missing: REAPER must open it without asking anything
+          cat > hardening/broken.rpp <<'RPP'
+          <REAPER_PROJECT 0.1 "7.0" 0
+            <TRACK
+              NAME "Missing"
+              <FXCHAIN
+                SHOW 0
+                LASTSEL 0
+                DOCKED 0
+                BYPASS 0 0 0
+                <JS NoSuchEffect/nope.jsfx ""
+                  0 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+                >
+                FLOATPOS 0 0 0 0
+                WAK 0 0
+              >
+              <ITEM
+                POSITION 0
+                LENGTH 2
+                <SOURCE WAVE
+                  FILE "/nonexistent/missing.wav"
+                >
+              >
+            >
+          >
+          RPP
+          t0=$(date +%s)
+          reaper-sandbox session start --open hardening/broken.rpp 2> hardening/start.txt
+          cat hardening/start.txt
+          secs=$(( $(date +%s) - t0 ))
+          echo "opened in ${secs} s"
+          test "$secs" -lt 15   # the missing-media and plug-in prompts are dismissed at once, not after a wait
+          test "$(reaper-sandbox lua 'reaper.CountMediaItems(0)')" = 1
+          reaper-sandbox session stop 2> hardening/stop.txt
+          cat hardening/stop.txt
+          # expected: the evaluation reminder (no license key in CI) and the two load prompts for what is missing;
+          # anything else means a dialog got through or REAPER did not quit when asked
+          grep -c "dismissed (media or plug-in missing)" hardening/start.txt
+          if grep "warning:" hardening/start.txt hardening/stop.txt | grep -v -e "evaluation reminder" -e "dismissed (media or plug-in missing)"; then
+            echo "an unexpected dialog or an unclean stop"; exit 1
+          fi
+          reaper-sandbox script examples/tests/t_tracks.lua --env EXAMPLES="$PWD/examples" | tee hardening/script.txt || true
+          if grep -q "did not quit" hardening/script.txt; then echo "REAPER did not quit when asked"; exit 1; fi
+          sleep 1
+          if pgrep -a -f 'reaper-sandbox-|Xvfb'; then echo "processes left running"; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

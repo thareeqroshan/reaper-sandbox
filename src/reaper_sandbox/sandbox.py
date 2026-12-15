@@ -11,8 +11,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,6 +54,16 @@ class RunConfig:
     record_fps: int = 15
     root: Path | None = None  # where the REAPER copy and run files go (default: a new temp folder)
     detach: bool = False  # start REAPER and its display in their own session so they outlive this process
+
+
+# The only host variables REAPER sees, besides the ones the sandbox sets and the ones passed with --env.
+# Nothing else gets in: no tokens or keys, no LD_PRELOAD, no session bus, no audio server.
+PASS_ENV = ("PATH", "LANG", "LANGUAGE", "TZ", "TMPDIR", "USER", "LOGNAME")
+
+
+def host_env() -> dict[str, str]:
+    """The part of this process's environment that REAPER inherits: PATH, locale (LANG, LC_*), TZ, TMPDIR, user."""
+    return {k: v for k, v in os.environ.items() if k in PASS_ENV or k.startswith("LC_")}
 
 
 def parse_install(spec: str) -> Install:
@@ -409,6 +421,31 @@ def handle_captions(out: Path, t0: float | None, captions: list[list], marks: di
             captions.append([now, None, text])
 
 
+QUIT_GRACE = 3.0  # seconds REAPER gets to quit on its own before it is terminated
+
+_live: set["Instance"] = set()
+_live_lock = threading.Lock()
+
+
+def stop_all() -> None:
+    """Kill every REAPER this process started and has not stopped yet (on Ctrl-C, so worker threads end fast)."""
+    with _live_lock:
+        live = list(_live)
+    for inst in live:
+        inst.kill()
+
+
+def _signal_group(proc: subprocess.Popen, sig: int) -> None:
+    """Send sig to the process and, when it leads its own process group, to everything it started."""
+    try:
+        if os.getpgid(proc.pid) == proc.pid:
+            os.killpg(proc.pid, sig)
+        else:
+            proc.send_signal(sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 class Instance:
     """One throwaway REAPER: its own resource folder, virtual display, window manager and (optionally) recorder.
 
@@ -474,7 +511,9 @@ class Instance:
         xvfb, display = start_xvfb(cfg.screen, cfg.detach)
         self.display = display
         self.procs.append(xvfb)
-        env = os.environ.copy()
+        with _live_lock:
+            _live.add(self)
+        env = host_env()
         env.update({
             "DISPLAY": display,
             "HOME": str(home),
@@ -491,9 +530,9 @@ class Instance:
             time.sleep(0.3)
 
         with open(out / "reaper.log", "wb") as rlog:
-            self.reaper = subprocess.Popen([str(app / "reaper"), "-newinst", "-nosplash", "-new"],
+            self.reaper = subprocess.Popen([str(app / "reaper"), "-newinst", "-nosplash", "-ignoreerrors", "-new"],
                                            env=env, cwd=str(app), stdout=rlog, stderr=subprocess.STDOUT,
-                                           start_new_session=cfg.detach)
+                                           start_new_session=True)  # its own process group: stop() ends its children too
         self.procs.append(self.reaper)
         self.log(f"REAPER pid {self.reaper.pid} on {display}" + (f" ({cfg.label})" if cfg.label else ""))
         if cfg.record:
@@ -560,18 +599,58 @@ class Instance:
             self.log(f"contact sheet {sheet}: {contact_sheet([cfg.shots_dir / p.name for p in pngs], sheet)}")
         return [cfg.shots_dir / p.name for p in pngs]
 
+    def quit(self, grace: float = QUIT_GRACE) -> str:
+        """Ask REAPER to quit on its own (quit.txt; see S.finish in sandbox.lua), then terminate it, then kill it.
+        Returns how it ended: "quit", "terminated", "killed" or "not running"."""
+        r = self.reaper
+        if r is None or r.poll() is not None:
+            return "not running"
+        try:
+            (self.out / "quit.txt").write_text("quit", encoding="utf-8")
+            try:
+                r.wait(timeout=grace)
+                return "quit"
+            except subprocess.TimeoutExpired:
+                pass
+            _signal_group(r, signal.SIGTERM)
+            try:
+                r.wait(timeout=3)
+                return "terminated"
+            except subprocess.TimeoutExpired:
+                pass
+        except KeyboardInterrupt:
+            pass  # a second Ctrl-C: stop waiting
+        _signal_group(r, signal.SIGKILL)
+        r.wait()
+        return "killed"
+
+    def kill(self) -> None:
+        """End REAPER and its display now, without asking. Safe to call from another thread."""
+        for p in self.procs:
+            if p.poll() is None:
+                _signal_group(p, signal.SIGKILL)
+
     def stop(self) -> None:
-        if self.recorder is not None:
-            self.stop_recording(self.cfg.record)
+        """Stop recording, quit REAPER cleanly, end the display and window manager, and delete the folder."""
+        try:
+            if self.recorder is not None:
+                self.stop_recording(self.cfg.record)
+            how = self.quit()
+            if how in ("terminated", "killed"):
+                self.log(f"REAPER did not quit when asked; {how}")
+        except KeyboardInterrupt:
+            self.kill()
         for p in reversed(self.procs):
             if p.poll() is None:
                 p.terminate()
                 try:
                     p.wait(timeout=3)
-                except subprocess.TimeoutExpired:
+                except (subprocess.TimeoutExpired, KeyboardInterrupt):
                     p.kill()
                     p.wait(timeout=3)
         self.procs.clear()
+        with _live_lock:
+            _live.discard(self)
         if self.cfg.keep:
             self.log(f"kept sandbox at {self.root}")
         else:

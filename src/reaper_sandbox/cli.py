@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import signal
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -14,7 +15,9 @@ from . import __version__, cli_session, runners, sandbox, setup_env
 def add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--install", "-i", action="append", default=[], metavar="SRC[:DEST]",
                    help="copy a file or folder into REAPER's resource folder (repeatable), e.g. Effects/MyPlugin:Effects/MyPlugin")
-    p.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="environment variable for REAPER (repeatable)")
+    p.add_argument("--env", action="append", default=[], metavar="KEY[=VALUE]",
+                   help="environment variable for REAPER (repeatable); KEY alone passes this shell's value. "
+                        "REAPER sees nothing else from your environment besides PATH, locale, TZ, TMPDIR and user")
     p.add_argument("--shots-dir", default="shots", help="where screenshots go (default: ./shots)")
     p.add_argument("--sheet", default="", metavar="NAME", help="also tile all screenshots into NAME.png")
     p.add_argument("--timeout", type=float, default=0, help="seconds before a run is stopped")
@@ -193,13 +196,10 @@ def audio_main(args) -> int:
 
 
 def parse_env(items: list[str]) -> dict[str, str]:
-    env = {}
-    for item in items:
-        if "=" not in item:
-            raise SystemExit(f"--env must be KEY=VALUE, got {item!r}")
-        k, v = item.split("=", 1)
-        env[k] = v
-    return env
+    try:
+        return cli_session.parse_env(items)
+    except cli_session.CliError as e:
+        raise SystemExit(f"error: {e}") from None
 
 
 def parse_params(items: list[str]) -> list[tuple[int, float]]:
@@ -279,11 +279,20 @@ def report(outputs: list[dict], json_path: str = "") -> int:
     return 0 if ok_runs and failed == 0 and passed > 0 else 1
 
 
+def _interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    # a CI cancel (SIGTERM) or a closed terminal (SIGHUP) cleans up like Ctrl-C: REAPER and its display are stopped
+    # and temp folders removed. A second Ctrl-C while stopping kills REAPER without waiting.
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _interrupt)
     try:
         return dispatch(args)
     except KeyboardInterrupt:
+        sandbox.stop_all()
         print("interrupted", file=sys.stderr)
         return cli_session.INTERRUPTED
 
@@ -364,7 +373,11 @@ def dispatch(args) -> int:
         return sandbox.run(cfg)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        outputs = list(pool.map(one, enumerate(shards, 1)))
+        try:
+            outputs = list(pool.map(one, enumerate(shards, 1)))
+        except KeyboardInterrupt:
+            sandbox.stop_all()  # the workers see REAPER gone and return, so the pool can close
+            raise
     print(f"\n{len(tests)} test file(s) across {len(shards)} REAPER instance(s)")
     return report(outputs, args.json)
 

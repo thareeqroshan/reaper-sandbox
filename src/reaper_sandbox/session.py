@@ -152,15 +152,30 @@ def _alive(pid: int | None, start: str | None) -> bool:
     return bool(pid) and _proc_start(pid) is not None and _proc_start(pid) == start
 
 
-def _kill(pid: int | None, start: str | None, timeout: float = 3) -> None:
-    if not _alive(pid, start):
-        return
-    os.kill(pid, signal.SIGTERM)
+def _signal(pid: int, sig: int) -> None:
+    """Signal a process and, when it leads its own process group (REAPER does), everything it started."""
+    try:
+        if os.getpgid(pid) == pid:
+            os.killpg(pid, sig)
+        else:
+            os.kill(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _wait_gone(pid: int | None, start: str | None, timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     while _alive(pid, start) and time.monotonic() < deadline:
         time.sleep(0.05)
-    if _alive(pid, start):
-        os.kill(pid, signal.SIGKILL)
+    return not _alive(pid, start)
+
+
+def _kill(pid: int | None, start: str | None, timeout: float = 3) -> None:
+    if not _alive(pid, start):
+        return
+    _signal(pid, signal.SIGTERM)
+    if not _wait_gone(pid, start, timeout):
+        _signal(pid, signal.SIGKILL)
 
 
 def _check_name(name: str) -> str:
@@ -329,10 +344,11 @@ class Session:
     def stop(self) -> None:
         """Close REAPER and its display and delete the session folder."""
         if self.alive:
+            # the server loop ends, then REAPER quits on its own (S.finish in sandbox.lua); signals are the fallback
             (self.out / "quit.txt").write_text("quit", encoding="utf-8")
-            deadline = time.monotonic() + 1.0
-            while not (self.out / "result.json").exists() and time.monotonic() < deadline and self.alive:
-                time.sleep(0.05)
+            pid, start = self.record["pids"]["reaper"], self.record["starts"]["reaper"]
+            if not _wait_gone(pid, start, sandbox.QUIT_GRACE):
+                self._log("warning: REAPER did not quit when asked; terminating it")
         self._cleanup()
 
     def _cleanup(self) -> None:
