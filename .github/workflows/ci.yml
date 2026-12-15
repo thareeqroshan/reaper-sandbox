@@ -31,17 +31,6 @@ jobs:
         with:
           run: test examples/tests -j 2 --install examples/jsfx:Effects/tiny --env EXAMPLES=${{ github.workspace }}/examples
           shots-artifact: ""
-      - name: TEMP strings
-        shell: bash
-        run: |
-          B=~/.cache/reaper-sandbox/reaper_linux_x86_64/REAPER/reaper
-          ls -la "$B"
-          strings -n 3 "$B" > /tmp/s.txt
-          grep -n -i -E "missing|offline|load warning|loadwarn|ignoreerr|noactivate|splash" /tmp/s.txt | head -150
-          for pat in "Project Load Warning" "Replace missing file" "ignoreerrors"; do
-            n=$(grep -n -m1 -F "$pat" /tmp/s.txt | cut -d: -f1); [ -n "$n" ] && sed -n "$((n-40)),$((n+40))p" /tmp/s.txt | sed "s/^/[$pat] /"
-          done
-          grep -n -E "^[a-z_0-9]{4,24}$" /tmp/s.txt | grep -i -E "miss|offl|warn|prompt|nag|ask" | head -100
       - name: JSFX smoke test with a screenshot
         uses: ./
         with:
