@@ -154,6 +154,27 @@ def add_parsers(sub) -> None:
     _session_arg(lu)
     _json_arg(lu)
 
+    rn = _parser(sub, "render", "render a project offline: the master mix, stems or regions, as WAV, FLAC, MP3 or OGG", """
+        reaper-sandbox render song.rpp                                  # song.wav in the current folder
+        reaper-sandbox render song.rpp --stems --format flac --out stems/
+        reaper-sandbox render song.rpp --regions --out regions/
+        reaper-sandbox render --out mix/                                # the open project of the current session
+
+        With a FILE, a fresh REAPER opens it, renders and closes. Without one, the session's project is rendered.
+    """)
+    rn.add_argument("file", nargs="?", metavar="FILE.rpp", help="project to render (default: the session's open project)")
+    rn.add_argument("--out", "-o", default=".", metavar="DIR", help="folder for the rendered files (default: current folder)")
+    rn.add_argument("--stems", action="store_true", help="one file per track instead of the master mix")
+    rn.add_argument("--regions", action="store_true", help="one file per region")
+    rn.add_argument("--format", "-f", default="wav", choices=["wav", "flac", "mp3", "ogg"], help="default: wav (24-bit)")
+    rn.add_argument("--srate", type=int, default=0, metavar="HZ", help="sample rate (default: the project's)")
+    rn.add_argument("--tail", type=int, default=0, metavar="MS", help="render this much tail after the end")
+    rn.add_argument("--pattern", metavar="PATTERN", help="REAPER file name pattern, e.g. '$project-$track'")
+    rn.add_argument("--force", action="store_true", help="replace files that already exist")
+    rn.add_argument("--timeout", type=float, default=600, help="seconds to allow for the render (default 600)")
+    _session_arg(rn)
+    _json_arg(rn)
+
     sa = _parser(sub, "state", "summarise the session's project: tracks, FX, tempo, items", """
         reaper-sandbox state
         reaper-sandbox state --json
@@ -344,7 +365,7 @@ def cmd_lua(a) -> int:
         raise CliError("give Lua code or --file, not both", USAGE)
     if a.file:
         code_path = _existing(a.file, "Lua file").resolve()
-        code = f"return dofile({json.dumps(str(code_path))})"
+        code = f"return dofile({json.dumps(str(code_path), ensure_ascii=False)})"
     elif a.code == "-":
         code = sys.stdin.read()
     elif a.code:
@@ -374,6 +395,50 @@ def cmd_lua(a) -> int:
     return CHECKS_FAILED if failed else OK
 
 
+def cmd_render(a) -> int:
+    from . import setup_env
+
+    project = _existing(a.file, "project") if a.file else None
+    if project is not None and project.suffix.lower() != ".rpp":
+        raise CliError(f"not a REAPER project: {project}", USAGE)
+    t0 = time.monotonic()
+    if project is None:
+        s, own = _attach(a.session), False
+    else:
+        if not (setup_env.REAPER_DIR / "reaper").exists():
+            raise CliError(f"REAPER is not installed (looked in {setup_env.REAPER_DIR})", ENVIRONMENT,
+                           "install it with: reaper-sandbox setup")
+        if not a.json:
+            err(f"Rendering {project} ...")
+        try:
+            s, own = Session.start(open=project), True
+        except SessionTimeout as e:
+            raise CliError(str(e), TIMEOUT) from None
+    try:
+        files = s.render(a.out, stems=a.stems, regions=a.regions, format=a.format, pattern=a.pattern,
+                         srate=a.srate, tail_ms=a.tail, overwrite=a.force, timeout=a.timeout)
+    except FileExistsError as e:
+        raise CliError(str(e), USAGE, "add --force to replace them, or pick another --out") from None
+    except LuaError as e:
+        raise CliError(f"render failed: {e}", SCRIPT_ERROR) from None
+    except SessionTimeout as e:
+        raise CliError(str(e), TIMEOUT) from None
+    except SessionError as e:
+        raise CliError(str(e), CHECKS_FAILED if s.alive else ENVIRONMENT) from None
+    finally:
+        if own:
+            s.stop()
+    secs = time.monotonic() - t0
+    if a.json:
+        emit_json("render", {"files": [{"path": str(f.resolve()), "bytes": f.stat().st_size} for f in files],
+                             "seconds": round(secs, 2)})
+    else:
+        for f in files:
+            print(f)
+        err(f"Rendered {len(files)} file(s) in {secs:.1f} s.")
+    return OK
+
+
 def cmd_state(a) -> int:
     s = _attach(a.session)
     st = s.state()
@@ -399,11 +464,12 @@ COMMANDS = {
     ("session", "start"): cmd_start, ("session", "stop"): cmd_stop, ("session", "list"): cmd_list,
     ("session", "use"): cmd_use, ("session", "save"): cmd_save, ("session", "open"): cmd_open,
     ("session", "screenshot"): cmd_screenshot, ("lua", None): cmd_lua, ("state", None): cmd_state,
+    ("render", None): cmd_render,
 }
 
 
 def handles(cmd: str) -> bool:
-    return cmd in ("session", "lua", "state")
+    return cmd in ("session", "lua", "state", "render")
 
 
 def run(a) -> int:

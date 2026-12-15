@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,7 +9,8 @@ description = "Run REAPER scripts, JSFX and test suites in a throwaway headless 
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24"]
-license = { text = "MIT" }
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Thareeq Roshan" }]
 keywords = ["reaper", "reascript", "jsfx", "lua", "daw", "headless", "testing", "ci", "audio", "automation"]
 classifiers = [

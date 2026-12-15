@@ -56,6 +56,32 @@ return p
 
 DEFAULT_SCREEN = "1280x720x24"
 
+# REAPER's own short codes for each render format's default settings; WAV is pinned to 24-bit PCM.
+RENDER_FORMATS = {"wav": "ZXZhdxgA", "flac": "calf", "mp3": "l3pm", "ogg": "vggo"}
+
+RENDER_LUA = r"""
+local dir, pattern, fmt, stems, regions, srate, tail = ...
+local sel = {}
+if stems then
+  for i = 0, reaper.CountTracks(0) - 1 do
+    local tr = reaper.GetTrack(0, i)
+    sel[i] = reaper.IsTrackSelected(tr)
+    reaper.SetTrackSelected(tr, true)
+  end
+end
+reaper.GetSetProjectInfo_String(0, "RENDER_FILE", dir, true)
+reaper.GetSetProjectInfo_String(0, "RENDER_PATTERN", pattern, true)
+reaper.GetSetProjectInfo_String(0, "RENDER_FORMAT", fmt, true)
+reaper.GetSetProjectInfo(0, "RENDER_SETTINGS", stems and 2 or 0, true)     -- stems only (selected tracks), or master mix
+reaper.GetSetProjectInfo(0, "RENDER_BOUNDSFLAG", regions and 3 or 1, true) -- all regions, or the entire project
+reaper.GetSetProjectInfo(0, "RENDER_SRATE", srate, true)
+reaper.GetSetProjectInfo(0, "RENDER_TAILFLAG", tail > 0 and 0xFF or 0, true)
+reaper.GetSetProjectInfo(0, "RENDER_TAILMS", tail, true)
+reaper.Main_OnCommand(42230, 0) -- File: Render project, using the most recent render settings, auto-close
+for i, was in pairs(sel) do reaper.SetTrackSelected(reaper.GetTrack(0, i), was) end
+return true
+"""
+
 
 class SessionError(RuntimeError):
     """Something went wrong with a session: it is missing, it did not start, or REAPER exited."""
@@ -143,6 +169,22 @@ def _check_name(name: str) -> str:
     return name
 
 
+def _lua_list(values: list) -> str:
+    """A Lua table literal for simple Python values (str, bool, int)."""
+    def one(v):
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, (int, float)):
+            return repr(v)
+        return _lua_str(v)
+    return "{" + ", ".join(one(v) for v in values) + "}"
+
+
+def _lua_str(v) -> str:
+    """A Lua string literal. JSON escapes are valid Lua escapes once non-ASCII text is kept as UTF-8."""
+    return json.dumps(str(v), ensure_ascii=False)
+
+
 def _stderr_log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
 
@@ -188,7 +230,7 @@ class Session:
         cfg = sandbox.RunConfig(
             reaper_dir=Path(reaper_dir or setup_env.REAPER_DIR),
             plugins_dir=Path(plugins_dir or setup_env.PLUGINS_DIR),
-            startup_lua=f"dofile({json.dumps(str(sandbox.LUA_DIR / 'server.lua'))})\n",
+            startup_lua=f"dofile({_lua_str(str(sandbox.LUA_DIR / 'server.lua'))})\n",
             installs=list(installs or []),
             license_path=Path(license_path) if license_path else setup_env.LICENSE_PATH,
             screen=screen, tag=name, env=dict(env or {}), root=root, detach=True,
@@ -364,7 +406,7 @@ class Session:
     def run_file(self, path: str | Path, timeout: float = 60) -> dict:
         """Run a Lua file inside REAPER (like lua(), with the file's name in tracebacks)."""
         path = Path(path).resolve()
-        return self.lua(f"return dofile({json.dumps(str(path))})", timeout)
+        return self.lua(f"return dofile({_lua_str(str(path))})", timeout)
 
     def state(self) -> dict:
         """A summary of the project: tracks (name, volume, pan, mute, solo, FX), items, tempo, play state."""
@@ -376,7 +418,7 @@ class Session:
         if not p.exists():
             raise FileNotFoundError(f"no such project: {p}")
         prefix = "template:" if template else "noprompt:"
-        self.eval(f"reaper.Main_openProject({json.dumps(prefix + str(p))})")
+        self.eval(f"reaper.Main_openProject({_lua_str(prefix + str(p))})")
 
     def save(self, path: str | Path | None = None) -> Path:
         """Save the project, to `path` if given (a copy; REAPER keeps the open project's own path).
@@ -388,14 +430,51 @@ class Session:
             return Path(saved)
         p = Path(path).resolve()
         p.parent.mkdir(parents=True, exist_ok=True)
-        self.eval(f"reaper.Main_SaveProjectEx(0, {json.dumps(str(p))}, 0)")
+        self.eval(f"reaper.Main_SaveProjectEx(0, {_lua_str(str(p))}, 0)")
         return p
+
+    def render(self, out_dir: str | Path, *, stems: bool = False, regions: bool = False, format: str = "wav",
+               pattern: str | None = None, srate: int = 0, tail_ms: int = 0, overwrite: bool = False,
+               timeout: float = 600) -> list[Path]:
+        """Render the open project offline into out_dir and return the files written.
+
+        stems: one file per track instead of the master mix. regions: one file per region.
+        format: wav (24-bit), flac, mp3 or ogg. pattern: REAPER's file name pattern ($project, $track,
+        $region...); the default names files after the project, track and region. srate: 0 keeps the
+        project's rate. Existing files are not replaced unless overwrite=True.
+        """
+        if format not in RENDER_FORMATS:
+            raise ValueError(f"unknown format {format!r}; use one of {', '.join(RENDER_FORMATS)}")
+        if pattern is None:
+            parts = (["$region"] if regions else []) + (["$track"] if stems else [])
+            pattern = "-".join(parts) or "$project"
+        # Render into an empty folder REAPER owns, so it never asks about overwriting and every file is ours.
+        stage = self.out / f"render_{secrets.token_hex(4)}"
+        stage.mkdir()
+        try:
+            args = [str(stage), pattern, RENDER_FORMATS[format], stems, regions, int(srate), int(tail_ms)]
+            self.eval(f"return (function(...) {RENDER_LUA} end)(table.unpack({_lua_list(args)}))", timeout=timeout)
+            files = sorted(p for p in stage.rglob("*") if p.is_file())
+            if not files:
+                raise SessionError("REAPER rendered nothing (is the project empty?)")
+            dest_dir = Path(out_dir)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            targets = [dest_dir / f.relative_to(stage) for f in files]
+            clash = [t for t in targets if t.exists()]
+            if clash and not overwrite:
+                raise FileExistsError(f"would overwrite {clash[0]}" + (f" and {len(clash) - 1} more" if len(clash) > 1 else ""))
+            for f, t in zip(files, targets):
+                t.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(f), t)
+            return targets
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
 
     def action(self, command: int | str) -> int:
         """Run a REAPER action by id (40001) or named command ("_SWS_ABOUT"). Returns the numeric id."""
         if isinstance(command, str) and not command.lstrip("-").isdigit():
-            code = (f"local id = reaper.NamedCommandLookup({json.dumps(command)}) "
-                    f"if id == 0 then error('unknown action: ' .. {json.dumps(command)}, 0) end "
+            code = (f"local id = reaper.NamedCommandLookup({_lua_str(command)}) "
+                    f"if id == 0 then error('unknown action: ' .. {_lua_str(command)}, 0) end "
                     "reaper.Main_OnCommand(id, 0) return id")
         else:
             code = f"reaper.Main_OnCommand({int(command)}, 0) return {int(command)}"
@@ -406,7 +485,7 @@ class Session:
         window) or the first window whose title contains `window`. Returns the PNG path."""
         name = f"shot_{secrets.token_hex(4)}"
         pat = {"main": "@main", "screen": "@screen", "newest": "*"}.get(window, window)
-        ack = str(self.eval(f"return function(S) return S.shot({json.dumps(name)}, {json.dumps(pat)}) end", timeout=30))
+        ack = str(self.eval(f"return function(S) return S.shot({_lua_str(name)}, {_lua_str(pat)}) end", timeout=30))
         src = self.out / f"{name}.png"
         if not ack.startswith("ok") or not src.exists():
             raise SessionError(f"screenshot failed: {ack}")
