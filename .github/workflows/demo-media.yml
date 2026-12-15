@@ -3,7 +3,7 @@ name: demo-media
 # Records demo media on real REAPER and commits it to docs/media on the branch:
 #   broken-jsfx.gif  a JSFX with a syntax error caught by `reaper-sandbox jsfx`
 #   session.mp4/gif  a session built, edited and mixed by examples/demos/session.lua
-#   claude.gif  a real Claude Code run (claude -p) asked in plain words to change a song, from its transcript
+#   claude.gif  the real Claude Code screen (recorded with vhs) asked in plain words to change a song
 #   render.gif, test.gif  terminal runs of the commands in tools/tapes/, with their real output
 # Run it by hand (Actions > demo-media > Run workflow, on a branch) when the demos should change.
 # It used to run on every branch push; its bot commits then needed a manual approval on each PR,
@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       which:
-        description: "Which demos to record: all (without Claude), tapes (render, test), claude (needs an ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret)"
+        description: "Which demos to record: all (without Claude), tapes (render, test), claude-check (opens Claude Code, no prompt), claude (a real take; both need an ANTHROPIC_API_KEY secret)"
         type: choice
-        options: [all, tapes, claude]
+        options: [all, tapes, claude-check, claude]
         default: all
 
 permissions:
@@ -61,7 +61,7 @@ jobs:
           cp demo-shots/demo_*.png docs/media/
 
       - name: Render and test demos
-        if: inputs.which != 'claude'
+        if: "!startsWith(inputs.which, 'claude')"
         run: |
           cp -r examples/song /tmp/song
           python tools/record_tape.py --cwd /tmp/song --file tools/tapes/render.txt --out render.json
@@ -70,24 +70,41 @@ jobs:
           python tools/record_tape.py --cwd /tmp/song --file tools/tapes/test.txt --out test.json
           python tools/demo_gif.py --tape test.json --title "test a project" --out docs/media/test.gif
       - name: Claude Code demo
-        if: inputs.which == 'claude'
+        if: startsWith(inputs.which, 'claude')
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          PROMPT: >-
-            The bass in song.rpp is too loud. Turn it down 3 dB, add a soft pad track that plays the chords an
-            octave higher, then render the mix and tell me how loud it is. Save a screenshot of REAPER as shot.png.
+          ANTHROPIC_MODEL: claude-opus-5-5
         run: |
-          if [ -z "$ANTHROPIC_API_KEY$CLAUDE_CODE_OAUTH_TOKEN" ]; then
-            echo "::error::Add an ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token) repository secret"; exit 1
-          fi
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "::error::Add an ANTHROPIC_API_KEY repository secret"; exit 1; fi
           npm install -g -q @anthropic-ai/claude-code
-          # a folder like a user's: their song, and AGENTS.md from this repo (reaper-sandbox is already set up)
-          mkdir /tmp/my-song && cp examples/song/song.rpp AGENTS.md /tmp/my-song/
-          (cd /tmp/my-song && claude -p "$PROMPT" --model claude-opus-5-5 --output-format stream-json --verbose \
-            --allowedTools "Bash" "Read" "Write" "Edit" --max-turns 40) > claude.jsonl
-          python tools/agent_gif.py --transcript claude.jsonl --prompt "$PROMPT" \
-            --shot /tmp/my-song/shot.png --caption "shot.png: the screenshot Claude saved" --out docs/media/claude.gif
+          # vhs records a real terminal (ttyd + a headless browser)
+          sudo mkdir -p /etc/apt/keyrings
+          curl -fsSL https://repo.charm.sh/apt/gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/charm.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/charm.gpg] https://repo.charm.sh/apt/ * *" | sudo tee /etc/apt/sources.list.d/charm.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq vhs ttyd >/dev/null
+          # a folder like a user's: their song and AGENTS.md (reaper-sandbox is already set up)
+          mkdir ~/my-song && cp examples/song/song.rpp AGENTS.md ~/my-song/
+          # skip Claude Code's first-run screens, and let it run commands without asking
+          python - <<'PY'
+          import json, os, pathlib
+          home = pathlib.Path.home()
+          key = os.environ["ANTHROPIC_API_KEY"]
+          cfg = {
+              "hasCompletedOnboarding": True, "theme": "dark", "bypassPermissionsModeAccepted": True,
+              "customApiKeyResponses": {"approved": [key[-20:]], "rejected": []},
+              "projects": {str(home / "my-song"): {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}},
+          }
+          (home / ".claude.json").write_text(json.dumps(cfg))
+          (home / ".claude").mkdir(exist_ok=True)
+          (home / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}))
+          PY
+          if [ "${{ inputs.which }}" = claude-check ]; then
+            vhs tools/tapes/claude-check.tape
+          else
+            vhs tools/tapes/claude.tape
+            python tools/append_shot.py --gif claude-tui.gif --shot ~/my-song/shot.png \
+              --caption "shot.png, the screenshot Claude saved" --out docs/media/claude.gif
+          fi
       - name: Keep the raw recordings
         if: always()
         uses: actions/upload-artifact@v4
@@ -95,8 +112,8 @@ jobs:
           name: demo-tapes
           path: |
             *.json
-            claude.jsonl
-            /tmp/my-song/
+            claude-tui.gif
+            ~/my-song/
             /tmp/song/waveform.png
           if-no-files-found: ignore
 
