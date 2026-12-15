@@ -4,7 +4,7 @@ import contextlib
 import platform
 import sys
 
-from . import cli, setup_env
+from . import cli, cli_session, setup_env
 
 
 def main(argv=None):
@@ -22,7 +22,11 @@ def main(argv=None):
     setup_env.CACHE.mkdir(parents=True, exist_ok=True)
     with (setup_env.CACHE / "setup.lock").open("a") as lock, contextlib.redirect_stdout(sys.stderr):
         fcntl.flock(lock, fcntl.LOCK_EX)
-        status = setup_env.setup(apt=args.apt)
+        try:
+            status = setup_env.setup(apt=args.apt)
+        except setup_env.DownloadError as e:
+            print(f"error: {e}\n  hint: {e.hint}", file=sys.stderr)
+            return cli_session.ENVIRONMENT
     return status or cli.main(args.command or ["doctor"])
 
 

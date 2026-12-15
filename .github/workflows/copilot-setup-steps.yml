@@ -1,0 +1,30 @@
+# Prepares GitHub Copilot's cloud agent for work on this repository. These steps run before the agent's firewall
+# starts, so www.reaper.fm is reachable. For your own repository, copy examples/agent-sandboxes/copilot-setup-steps.yml.
+name: Copilot Setup Steps
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+
+jobs:
+  copilot-setup-steps:  # Copilot only runs a job with exactly this name
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System packages
+        run: |
+          sudo apt-get update -qq || true
+          sudo apt-get install -y -qq lua5.4 xvfb openbox xdotool wmctrl x11-utils imagemagick ffmpeg
+      - name: This checkout, test dependencies and the pinned REAPER build
+        run: |
+          python -m pip install -q -e . numpy
+          reaper-sandbox setup
+          reaper-sandbox doctor
