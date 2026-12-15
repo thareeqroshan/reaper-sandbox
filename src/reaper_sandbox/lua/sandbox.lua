@@ -165,8 +165,29 @@ local function enc(v)
 end
 S._enc = enc
 
+-- After the results are written, REAPER stays open until the Python side asks it to quit (quit.txt).
+-- Quitting from inside closes REAPER cleanly: the project is swapped for an empty one first, so
+-- "File: Quit" has nothing to ask about.
+local quit_watch = false
+local function watch_for_quit()
+  if quit_watch then return end
+  quit_watch = true
+  local function poll()
+    if reaper.file_exists(OUT .. SEP .. "quit.txt") then
+      local empty = OUT .. SEP .. "empty.rpp"
+      write_atomic(empty, "<REAPER_PROJECT 0.1\n>\n")
+      reaper.Main_openProject("noprompt:" .. empty)
+      reaper.Main_OnCommand(40004, 0) -- File: Quit REAPER
+      return
+    end
+    S.defer(poll)
+  end
+  S.defer(poll)
+end
+
 function S.finish()
   write_atomic(OUT .. SEP .. "result.json", enc({ checks = S.checks, log = S.logs }))
+  watch_for_quit()
 end
 
 -- Start audio (Dummy Audio) and log what is available, so every run's log says what it ran on.

@@ -88,7 +88,8 @@ def add_parsers(sub) -> None:
     src.add_argument("--template", metavar="FILE.rpp", help="start a new, unsaved project from this project or template")
     st.add_argument("--install", "-i", action="append", default=[], metavar="SRC[:DEST]",
                     help="copy a file or folder into REAPER's resource folder first (repeatable)")
-    st.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="environment variable for REAPER (repeatable)")
+    st.add_argument("--env", action="append", default=[], metavar="KEY[=VALUE]",
+                    help="environment variable for REAPER (repeatable); KEY alone passes this shell's value")
     st.add_argument("--screen", default="1280x720x24", help="hidden display size, WxHxDEPTH (default 1280x720x24)")
     st.add_argument("--timeout", type=float, default=60, help="seconds to wait for REAPER to start (default 60)")
     st.add_argument("--no-use", action="store_true", help="do not make it the current session")
@@ -196,12 +197,17 @@ def _attach(name: str | None) -> Session:
         raise CliError(str(e), ENVIRONMENT) from None
 
 
-def _parse_env(items: list[str]) -> dict[str, str]:
+def parse_env(items: list[str]) -> dict[str, str]:
+    """--env values: KEY=VALUE, or KEY alone for this shell's value of KEY."""
     env = {}
     for item in items:
-        if "=" not in item:
-            raise CliError(f"--env must be KEY=VALUE, got {item!r}", USAGE)
-        k, v = item.split("=", 1)
+        k, eq, v = item.partition("=")
+        if not k:
+            raise CliError(f"--env must be KEY=VALUE or KEY, got {item!r}", USAGE)
+        if not eq:
+            if k not in os.environ:
+                raise CliError(f"--env {k}: {k} is not set in this shell", USAGE, f"give a value: --env {k}=VALUE")
+            v = os.environ[k]
         env[k] = v
     return env
 
@@ -254,7 +260,7 @@ def cmd_start(a) -> int:
         err(f"Starting REAPER for session '{a.name}'...")
     t0 = time.monotonic()
     try:
-        s = Session.start(a.name, current=not a.no_use, installs=installs, env=_parse_env(a.env), screen=a.screen,
+        s = Session.start(a.name, current=not a.no_use, installs=installs, env=parse_env(a.env), screen=a.screen,
                           startup_timeout=a.timeout)
     except SessionTimeout as e:
         raise CliError(str(e), TIMEOUT) from None

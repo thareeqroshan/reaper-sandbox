@@ -51,6 +51,7 @@ function reaper.SetEditCurPos() end
 function reaper.InsertMedia(p) media = p return 1 end
 local render_ext = { evaw = "wav", calf = "flac", l3pm = "mp3", vggo = "ogg" }
 function reaper.Main_OnCommand(id)
+  if id == 40004 then os.exit(0) end -- File: Quit REAPER
   if id == 42230 and projinfo.RENDER_FILE then
     local fmt = projinfo.RENDER_FORMAT or ""
     local ext = render_ext[fmt] or "wav"
