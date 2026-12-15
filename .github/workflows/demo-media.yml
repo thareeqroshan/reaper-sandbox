@@ -3,16 +3,11 @@ name: demo-media
 # Records demo media on real REAPER and commits it to docs/media on the branch:
 #   broken-jsfx.gif  a JSFX with a syntax error caught by `reaper-sandbox jsfx`
 #   session.mp4/gif  a session built, edited and mixed by examples/demos/session.lua
+# Run it by hand (Actions > demo-media > Run workflow, on a branch) when the demos should change.
+# It used to run on every branch push; its bot commits then needed a manual approval on each PR,
+# and the re-recorded media was usually reverted anyway.
 on:
   workflow_dispatch:
-  push:
-    branches-ignore: [main]
-    paths:
-      - tools/demo_gif.py
-      - examples/demos/**
-      - src/reaper_sandbox/**
-      - .github/workflows/demo-media.yml
-      - tests/fixtures/broken_compile.jsfx
 
 permissions:
   contents: write
