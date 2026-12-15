@@ -139,8 +139,11 @@ jobs:
           reaper-sandbox render render-test/song.rpp --stems --format flac --out render-test/stems --json | tee render-test/stems.json
           reaper-sandbox render render-test/song.rpp --regions --out render-test/regions
           ls -lR render-test
+          # one check per line: under `set -e`, a failure inside `a && b` does not stop the script
           test -s render-test/mix/song.wav
-          test -s render-test/stems/Drums.flac && test -s render-test/stems/Bass.flac
+          test -s render-test/stems/Drums.flac
+          test -s render-test/stems/Bass.flac
+          test "$(ls render-test/stems | wc -l)" = 2
           test -s render-test/regions/Verse.wav
           reaper-sandbox audio analyze render-test/mix/song.wav
           set +e; reaper-sandbox render render-test/song.rpp --out render-test/mix; rc=$?; set -e
