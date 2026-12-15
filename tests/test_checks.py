@@ -133,6 +133,7 @@ class MarkdownTest(unittest.TestCase):
         self.assertIn("         ^^", md)
         self.assertIn("a \\| b", md)
         self.assertIn("<details><summary>All 2 test(s)", md)
+        self.assertNotIn("\n\n\n", md)
 
     def test_all_passed_is_short(self):
         tests = [{"name": "t", "file": "t.lua", "status": "passed", "seconds": 0.1, "reason": "", "log": [],
@@ -254,6 +255,7 @@ class ChecksEndToEndTest(unittest.TestCase):
         self.assertIn("accept intended changes: reaper-sandbox test checks -u", out)
         md = (self.d / "test-results" / "summary.md").read_text()
         self.assertIn("❌ snapshot song", md)
+        self.assertIn("Snapshots: 2 changed", md)
         self.assertEqual(summary.read_text().strip(), md.strip())
         checks = json.loads((self.d / "out.json").read_text())["tests"][0]["checks"]
         loud = next(c for c in checks if c["name"] == "t_mix: loudness song.wav")
