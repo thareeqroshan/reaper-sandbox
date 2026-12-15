@@ -12,7 +12,7 @@ You need Linux x86_64 and Python 3.10 or newer. Windows and macOS are planned.
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-pip install git+https://github.com/thareeqroshan/reaper-sandbox
+pip install reaper-sandbox
 reaper-sandbox setup --apt     # system packages (with sudo), then a pinned, checksum-verified REAPER
 reaper-sandbox doctor          # checks that everything is in place
 ```
@@ -105,7 +105,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: thareeqroshan/reaper-sandbox@main
+      - uses: thareeqroshan/reaper-sandbox@v0
         with:
           run: test tests -j 2
 ```
@@ -115,11 +115,10 @@ The action installs everything, caches REAPER and uploads screenshots. After it 
 ### Docker
 
 ```bash
-docker build -t reaper-sandbox .
-docker run --rm -v "$PWD/examples:/work/examples:ro" reaper-sandbox script examples/extensions.lua
+docker run --rm -v reaper-cache:/home/runner/.cache -v "$PWD/examples:/work/examples:ro" ghcr.io/thareeqroshan/reaper-sandbox script examples/extensions.lua
 ```
 
-The image has no REAPER inside. It downloads the pinned build on first run.
+The image has no REAPER inside. It downloads the pinned build on first run and keeps it in the `reaper-cache` volume. To build the image yourself: `docker build -t reaper-sandbox .`
 
 ## With AI agents
 
