@@ -80,6 +80,8 @@ local function run_command(id)
 end
 
 S.run(function(S)
+  -- close the evaluation reminder first, or it stays on top of the window in every screenshot
+  if reaper.JS_Window_Find then S.wait_ready() end
   write_atomic(OUT .. SEP .. "ready.txt", reaper.GetAppVersion())
   while not reaper.file_exists(OUT .. SEP .. "quit.txt") do
     for _, id in ipairs(pending()) do run_command(id) end
