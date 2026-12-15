@@ -2,26 +2,33 @@
 
 **Headless [REAPER](https://www.reaper.fm/) for AI agents, scripts and CI, on your machine or in the cloud.**
 
-reaper-sandbox runs a hidden copy of REAPER that needs no screen, so it works on a server, in Docker, in GitHub Actions or in an AI agent's cloud sandbox. You or your agent drive it from the command line or Python, with the full ReaScript API, and get the results back as JSON.
-
-**Linux x86_64 · Python 3.10+ · Apache-2.0** · [Get started](docs/install.md) · [All guides](docs/README.md)
+Let an AI agent or a script open your REAPER projects, change them, render them and check them, with no screen and no clicking. It runs REAPER hidden in the background, so it works in an agent's cloud sandbox, in GitHub Actions or on a server.
 
 ![An agent opens a project, reads it, adds a track, takes a screenshot and renders, on a cloud runner with no screen](docs/media/agent.gif)
 
-## Install
+## Get started
+
+### With an AI agent
+
+Paste this to your agent (Claude Code, Codex, Copilot, Cursor and so on):
+
+```text
+Install reaper-sandbox with `pip install reaper-sandbox`, then follow
+https://github.com/thareeqroshan/reaper-sandbox/blob/main/AGENTS.md
+to set it up and use REAPER for me.
+```
+
+The agent installs REAPER and checks that everything works. In a cloud sandbox with a firewall, it needs to reach www.reaper.fm ([why and how](AGENTS.md#network)).
+
+### Yourself
 
 ```bash
-python3 -m venv .venv && . .venv/bin/activate
 pip install reaper-sandbox
-reaper-sandbox setup --apt     # system packages (uses sudo) and a checksum-verified REAPER
+reaper-sandbox setup --apt     # downloads REAPER and the tools it needs
 reaper-sandbox doctor          # everything should say ok
 ```
 
-`setup` downloads REAPER from www.reaper.fm, so in a sandbox with a firewall, allow that host first ([details](AGENTS.md#network)). [Other ways to install, including Docker](docs/install.md).
-
-## Try it
-
-Start REAPER, run some Lua in it, and stop it:
+Then start REAPER, run a line of ReaScript in it, and stop it:
 
 ```bash
 reaper-sandbox session start
@@ -29,13 +36,11 @@ reaper-sandbox lua 'reaper.CountTracks(0)'     # prints 0
 reaper-sandbox session stop
 ```
 
-The `lua` command takes any ReaScript, and `--json` gives you the result as JSON.
-
 ## What you can do with it
 
 ### Give an AI agent a REAPER
 
-An agent with a terminal runs the same commands you do, locally or in a cloud sandbox, and reads the results as text or JSON. The GIF at the top shows those commands on a cloud runner. Point your agent at [AGENTS.md](AGENTS.md), which covers setup, network access and the JSON contract. There's also an optional [MCP server](docs/editor.md).
+An agent runs the same commands you would, on your computer or in a cloud sandbox, and reads the results as text or JSON. The GIF at the top shows those commands on a cloud runner. [AGENTS.md](AGENTS.md) tells the agent everything it needs. There's also an optional [MCP server](docs/editor.md).
 
 ### Script REAPER
 
@@ -69,6 +74,10 @@ Ready-made checks for loudness, peaks, clipping and missing media are written th
 The [GitHub Action](docs/ci.md) runs any command in one step, and it also works in [Docker](docs/docker.md) or on any Linux server. With tests, it can post the results on each pull request. This is the comment from the [example song project](examples/song):
 
 ![The pull request comment as a change to the song fails its checks, is adjusted, and is accepted](docs/media/ci.gif)
+
+## Requirements
+
+reaper-sandbox runs on Linux (x86_64) with Python 3.10 or newer. That's what cloud agents, GitHub Actions and servers use. On a Mac or Windows PC, use it through a cloud agent or [Docker](docs/docker.md). `setup --apt` installs the system packages it needs, which asks for your password. [Install details](docs/install.md).
 
 ## Learn more
 
