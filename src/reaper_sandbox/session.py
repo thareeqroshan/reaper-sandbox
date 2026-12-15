@@ -72,7 +72,7 @@ end
 reaper.GetSetProjectInfo_String(0, "RENDER_FILE", dir, true)
 reaper.GetSetProjectInfo_String(0, "RENDER_PATTERN", pattern, true)
 reaper.GetSetProjectInfo_String(0, "RENDER_FORMAT", fmt, true)
-reaper.GetSetProjectInfo(0, "RENDER_SETTINGS", stems and 2 or 0, true)     -- stems only (selected tracks), or master mix
+reaper.GetSetProjectInfo(0, "RENDER_SETTINGS", stems and 3 or 0, true)     -- selected tracks (stems), or master mix
 reaper.GetSetProjectInfo(0, "RENDER_BOUNDSFLAG", regions and 3 or 1, true) -- all regions, or the entire project
 reaper.GetSetProjectInfo(0, "RENDER_SRATE", srate, true)
 reaper.GetSetProjectInfo(0, "RENDER_TAILFLAG", tail > 0 and 0xFF or 0, true)
