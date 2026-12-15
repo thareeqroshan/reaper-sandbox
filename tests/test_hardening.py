@@ -72,6 +72,26 @@ class StopTest(unittest.TestCase):
             inst.stop()
         self.assertFalse(inst.root.exists())
 
+    def test_every_harness_quits_cleanly(self):
+        """The one-shot harnesses publish results through diagnostics.lua; they must still quit when asked."""
+        import contextlib
+        import io
+
+        from reaper_sandbox import runners
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        script = tmp / "h.lua"
+        script.write_text("return function(S) S.check('ran', true) end\n")
+        # real REAPER stays open after the harness; the fake one exits when nothing is deferred, so keep it busy
+        lua = ("local function idle() reaper.defer(idle) end idle()\n"
+               + runners.script_harness(lib_path=sandbox.LUA_DIR / "sandbox.lua", script_path=script))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            out = sandbox.run(self.cfg(lua))
+        self.assertEqual(out["status"], "done")
+        self.assertNotIn("did not quit", buf.getvalue())
+
     def test_reaper_that_never_finishes_is_terminated(self):
         # no S.finish, so nothing listens for quit.txt; the loop keeps REAPER busy forever
         lua = "local function f() reaper.defer(f) end f()\n"

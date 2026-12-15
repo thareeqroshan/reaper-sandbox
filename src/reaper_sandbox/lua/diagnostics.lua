@@ -56,6 +56,7 @@ local function publish()
   assert(f:write(S._enc(data)))
   assert(f:close())
   assert(os.rename(path .. ".tmp", path))
+  S._watch_for_quit()
 end
 
 function S.finish()

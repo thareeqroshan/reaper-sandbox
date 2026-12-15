@@ -169,7 +169,7 @@ S._enc = enc
 -- Quitting from inside closes REAPER cleanly: the project is swapped for an empty one first, so
 -- "File: Quit" has nothing to ask about.
 local quit_watch = false
-local function watch_for_quit()
+function S._watch_for_quit()
   if quit_watch then return end
   quit_watch = true
   local function poll()
@@ -187,7 +187,7 @@ end
 
 function S.finish()
   write_atomic(OUT .. SEP .. "result.json", enc({ checks = S.checks, log = S.logs }))
-  watch_for_quit()
+  S._watch_for_quit()
 end
 
 -- Start audio (Dummy Audio) and log what is available, so every run's log says what it ran on.
