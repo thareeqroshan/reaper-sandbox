@@ -1,65 +1,65 @@
 # reaper-sandbox
 
-Run [REAPER](https://www.reaper.fm/) on a hidden display from a terminal or Python. Render a folder of projects, edit a mix with Lua, or test a plugin in GitHub Actions.
+**Run [REAPER](https://www.reaper.fm/) without a screen, and control it from the command line, Python or CI.**
 
-**Linux x86_64 · Python 3.10+** · [Get started](docs/install.md) · [All guides](docs/README.md) · [CLI](docs/cli.md) · [Python](docs/python.md) · [Troubleshooting](docs/troubleshooting.md)
+reaper-sandbox starts a hidden copy of REAPER that you drive with commands and scripts. Anything you can do with ReaScript, you can now run in a terminal, test automatically, or run on a server. It's for anyone who builds things in REAPER, such as scripts, JSFX, projects or templates, and wants to automate them.
 
-![A Lua script creates six tracks, writes MIDI parts and adjusts ReaEQ in REAPER](docs/media/session.gif)
+**Linux x86_64 · Python 3.10+ · Apache-2.0** · [Get started](docs/install.md) · [All guides](docs/README.md)
+
+![A Lua script creates six tracks, writes MIDI parts and adjusts ReaEQ in a hidden REAPER](docs/media/session.gif)
 
 ## Install
 
-On Ubuntu, open a terminal in a working folder and run these commands. The setup step uses sudo for system packages and downloads a checksum-verified copy of REAPER.
-
 ```bash
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install reaper-sandbox
-reaper-sandbox setup --apt
-reaper-sandbox doctor
+python3 -m venv .venv && . .venv/bin/activate
+pip install reaper-sandbox
+reaper-sandbox setup --apt     # system packages (uses sudo) and a checksum-verified REAPER
+reaper-sandbox doctor          # everything should say ok
 ```
 
-Look for `ok` beside REAPER and the required tools. [Install from source or use Docker](docs/install.md).
+[Other ways to install, including Docker](docs/install.md).
 
-## Try a session
+## Try it
 
-A *session* is one hidden copy of REAPER that stays open between commands. This starts an empty project, prints `0` tracks and closes it.
+Start REAPER, run some Lua in it, and stop it:
 
 ```bash
 reaper-sandbox session start
-reaper-sandbox lua 'reaper.CountTracks(0)'
+reaper-sandbox lua 'reaper.CountTracks(0)'     # prints 0
 reaper-sandbox session stop
 ```
 
-[Take the five-minute tour](docs/install.md#five-minute-tour) to add a track, see the window and save a project.
+The `lua` command takes any ReaScript, and `--json` gives you the result as JSON.
 
-## Render a project
+## What you can do with it
 
-From the folder containing `song.rpp` and its media, run either command. Each opens its own REAPER and closes it when the render finishes.
+- **Script REAPER** from the terminal or [Python](docs/python.md), on a session that stays open between commands.
+- **Render** a project, its stems or regions: `reaper-sandbox render song.rpp --stems --out stems/`
+- **Test** anything in REAPER with small Lua files, then run them in parallel with `reaper-sandbox test`.
+- **Run it in GitHub Actions** with [one step](docs/ci.md), or in [Docker](docs/docker.md).
+- **Let an AI agent use REAPER** through the same commands, or an optional [MCP server](docs/editor.md).
 
-```bash
-reaper-sandbox render song.rpp --out mix/
-reaper-sandbox render song.rpp --stems --format flac --out stems/
+A test is a Lua function with checks in it. This one is `t_tracks.lua`:
+
+```lua
+return function(S)
+  S.new_track("Drums")
+  S.check("project has one track", reaper.CountTracks(0) == 1)
+end
 ```
 
-The first writes `mix/song.wav`. The second writes one FLAC per track. Existing outputs are protected unless you pass `--force`.
+```bash
+reaper-sandbox test t_tracks.lua
+```
 
-| I want to… | Start here |
-| --- | --- |
-| Deliver a mix, regions or stems | [Render a project](docs/render.md) · [Batch render](docs/batch.md) |
-| Measure loudness or find clipping | [Check a mix](docs/mix.md) |
-| Change a project and keep the original | [Edit with Lua](docs/edit.md) · [Python API](docs/python.md) |
-| Catch script errors and test effects | [ReaScript](docs/reascript.md) · [JSFX](docs/jsfx.md) · [Test suites](docs/tests.md) |
-| Check projects and renders on every commit | [Test suites](docs/tests.md) · [Example: a song kept in git](examples/song) |
-| Automate a job | [GitHub Actions](docs/ci.md) · [Docker](docs/docker.md) · [AI agents](docs/agents.md) |
+Ready-made checks for loudness, peaks, clipping and missing media come with it, written the same way so you can copy and change them. For a full example, see [a song kept in git and checked on every push](examples/song).
 
-## How it works
+## Learn more
 
-Each REAPER runs with its own portable settings, virtual display and Dummy Audio. A Lua loop inside a live session reads commands from disk. No separate command server is needed. [How sessions work](docs/sessions.md).
-
-Use trusted projects and code. Scripts have your account's permissions. Check [plugin and recording limits](docs/limits.md) before relying on a render.
+[All guides](docs/README.md) · [CLI reference](docs/cli.md) · [Writing tests](docs/tests.md) · [JSON and exit codes](docs/output.md) · [Troubleshooting](docs/troubleshooting.md)
 
 ## Licensing
 
-reaper-sandbox is [Apache-2.0 licensed](LICENSE). REAPER is commercial software from Cockos with a free evaluation. It downloads separately. Put your own `reaper-license.rk` in `~/.cache/reaper-sandbox/`. [Licensing and deployment](docs/limits.md#licensing).
+reaper-sandbox is [Apache-2.0](LICENSE). REAPER is commercial software from Cockos with a free evaluation, and it's downloaded separately. If you have a license, put your `reaper-license.rk` in `~/.cache/reaper-sandbox/`. See [licensing and limits](docs/limits.md#licensing).
 
 Made by [Thareeq Roshan](https://thareeqroshan.com), technical sound designer.
