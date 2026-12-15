@@ -1,0 +1,13 @@
+# Sections for the generated GitHub Release notes, by pull request label.
+changelog:
+  exclude:
+    authors: [github-actions, dependabot]
+  categories:
+    - title: Breaking changes
+      labels: [breaking]
+    - title: New features
+      labels: [enhancement, feature]
+    - title: Fixes
+      labels: [bug, fix]
+    - title: Other changes
+      labels: ["*"]

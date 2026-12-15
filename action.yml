@@ -1,9 +1,9 @@
-name: reaper-sandbox
-description: Run REAPER scripts, JSFX and test suites in a headless REAPER on GitHub Actions
+name: REAPER Sandbox
+description: Run ReaScript, JSFX, renders and test suites in a headless REAPER on GitHub Actions
 author: Thareeq Roshan
 branding:
-  icon: check-circle
-  color: green
+  icon: music
+  color: red
 inputs:
   run:
     description: "Arguments for reaper-sandbox, e.g. `test tests -j 2` or `jsfx Effects/My/fx.jsfx --shot ui`. Split like a shell command line (quotes work), but never run by a shell, so `$VAR`, `;` and `$(...)` are passed through as plain text."
