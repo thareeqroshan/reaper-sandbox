@@ -1,6 +1,6 @@
 ---
 name: reaper-session
-description: Drive a live headless REAPER from the shell with reaper-sandbox - start a session, open or create projects, run any Lua with the full ReaScript API, inspect the project state, take screenshots, save and stop. Use for any task that reads or changes a REAPER project.
+description: Drive a live headless REAPER from the shell with reaper-sandbox - start a session, open or create projects, run any Lua with the full ReaScript API, inspect the project state, take screenshots, save and stop. Use for any task that reads or changes a REAPER project (tracks, FX, MIDI, items, routing, tempo), or to develop and try out a ReaScript.
 ---
 
 # Drive a live REAPER session

@@ -1,11 +1,16 @@
 ---
 name: reaper-render
-description: Render REAPER projects headless with reaper-sandbox (mix, stems, regions, any format) and measure the audio - loudness, true peak, clipping, silence, null tests and drift against a snapshot. Use for producing or checking audio from a REAPER project or through FX.
+description: Render REAPER projects headless with reaper-sandbox (mix, stems, regions, any format, one project or a folder of them) and measure the audio - loudness, true peak, clipping, silence, null tests and drift against a snapshot. Use to export audio from a REAPER project or to measure a render once; for checks that run repeatedly or in CI, use reaper-checks.
 ---
 
 # Render and measure audio
 
 If `reaper-sandbox doctor` fails, use the reaper-setup skill first.
+
+Rules:
+- Write renders to a new folder. Never pass `--force` unless the person asked to replace files.
+- Read numbers from the JSON output; don't estimate loudness or peaks from a description.
+- Report the measured values with the file they belong to.
 
 ## Render a project
 
@@ -20,8 +25,12 @@ reaper-sandbox render -s work --out preview/                      # the open pro
 - Formats: `wav`, `flac`, `mp3`, `ogg`. Patterns use REAPER's wildcards (`$project`, `$track`, `$region`...),
   in single quotes.
 - Exit 2 if a target file exists: choose a new folder or pass `--force` if replacing is intended.
-- `--json` prints the rendered files. A project's media and plugins must be available on this machine;
-  Linux can't load Windows/macOS VSTs. Check with the reaper-checks skill (`fx_online`, `media_online`).
+- `--json` prints the rendered files. The project's media must be on this machine. JSFX and REAPER's built-in
+  effects work; VST3, CLAP and LV2 folders are not scanned, so such FX load offline. Check before trusting a
+  render (reaper-checks: `fx_online`, `media_online`).
+
+A folder of projects: loop in the shell, one `render` per project (each opens its own temporary REAPER):
+`for p in projects/*.rpp; do reaper-sandbox render "$p" --stems --out "stems/$(basename "$p" .rpp)/" || break; done`.
 
 Anything the flags don't cover (selected items, time selection, a specific bus, custom render settings):
 open the project in a session and set it up with ReaScript, then render. `GetSetProjectInfo` and

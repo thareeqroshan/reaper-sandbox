@@ -46,27 +46,3 @@ jobs:
         if: always()
         run: skill-validator check skills/ -o markdown >> "$GITHUB_STEP_SUMMARY" || true
 
-  score:
-    # LLM-as-judge scores (clarity, actionability...). Runs only when the repository has an ANTHROPIC_API_KEY
-    # secret; informational, never fails the build.
-    runs-on: ubuntu-24.04
-    env:
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-    steps:
-      - uses: actions/checkout@v4
-        if: env.ANTHROPIC_API_KEY != ''
-      - uses: actions/setup-go@v5
-        if: env.ANTHROPIC_API_KEY != ''
-        with:
-          go-version: stable
-          cache: false
-      - name: Score the skills
-        if: env.ANTHROPIC_API_KEY != ''
-        continue-on-error: true
-        run: |
-          go install github.com/agent-ecosystem/skill-validator/cmd/skill-validator@v1.8.0
-          "$(go env GOPATH)/bin/skill-validator" score evaluate skills/ --skill-only --model claude-sonnet-5-5 \
-            -o markdown | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: No API key
-        if: env.ANTHROPIC_API_KEY == ''
-        run: echo "Add an ANTHROPIC_API_KEY repository secret to score the skills with an LLM judge."

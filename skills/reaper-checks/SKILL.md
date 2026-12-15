@@ -11,6 +11,12 @@ markers, renders, UI. The bundled checks are examples on the same mechanism, not
 
 If `reaper-sandbox doctor` fails, use the reaper-setup skill first.
 
+Rules:
+- One check per fact, with a name that says what should be true and a `detail` that shows the measured value.
+- Put fixtures (projects, audio, JSFX) next to the tests and refer to them with paths relative to the test file.
+- Commit snapshots and update them only with `-u` when a change is intended. Never weaken or delete a check to
+  make a run pass; report the failure instead.
+
 ## A test
 
 ```lua
