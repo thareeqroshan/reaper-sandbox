@@ -35,3 +35,7 @@ The temporary project is discarded. Files explicitly written elsewhere persist.
 
 **Review Lua before approving a call.** It runs with your host account's permissions.
 Use a dedicated environment for untrusted projects. The server uses local stdio only.
+
+---
+
+[All guides](README.md) · [Repository home](../README.md)

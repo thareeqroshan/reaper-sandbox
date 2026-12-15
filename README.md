@@ -1,149 +1,64 @@
 # reaper-sandbox
 
-**Run REAPER headless from the command line or Python: drive live sessions, run scripts, test plugins and render audio. Locally, in CI or in a container.**
+Run [REAPER](https://www.reaper.fm/) on a hidden display from a terminal or Python. Render a folder of projects, edit a mix with Lua, or test a plugin in GitHub Actions.
 
-REAPER runs on a hidden display, so nobody has to see it or click anything. People use it from a terminal, a script or CI, and AI agents use the same commands.
+**Linux x86_64 · Python 3.10+** · [Get started](docs/install.md) · [All guides](docs/README.md) · [CLI](docs/cli.md) · [Python](docs/python.md) · [Troubleshooting](docs/troubleshooting.md)
 
-![A script builds a session, writes MIDI, sweeps ReaEQ and plays the mix in REAPER](docs/media/session.gif)
+![A Lua script creates six tracks, writes MIDI parts and adjusts ReaEQ in REAPER](docs/media/session.gif)
 
 ## Install
 
-You need Linux x86_64 and Python 3.10 or newer. Windows and macOS are planned.
+On Ubuntu, open a terminal in a working folder and run these commands. The setup step uses sudo for system packages and downloads a checksum-verified copy of REAPER.
 
 ```bash
-python3 -m venv .venv && . .venv/bin/activate
-pip install reaper-sandbox
-reaper-sandbox setup --apt     # system packages (with sudo), then a pinned, checksum-verified REAPER
-reaper-sandbox doctor          # checks that everything is in place
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install reaper-sandbox
+reaper-sandbox setup --apt
+reaper-sandbox doctor
 ```
 
-`setup` downloads REAPER from reaper.fm onto your machine. reaper-sandbox never ships REAPER itself.
+Look for `ok` beside REAPER and the required tools. [Install from source or use Docker](docs/install.md).
 
-## Five-minute tour
+## Try a session
 
-Start REAPER once, then send it as many commands as you like.
+A *session* is one hidden copy of REAPER that stays open between commands. This starts an empty project, prints `0` tracks and closes it.
 
 ```bash
-reaper-sandbox session start                       # REAPER starts on a hidden display
-reaper-sandbox lua 'reaper.InsertTrackAtIndex(0, true)'
-reaper-sandbox lua 'reaper.CountTracks(0)'         # prints 1
-reaper-sandbox state                               # tracks, FX, tempo, items
-reaper-sandbox session screenshot main.png         # see what REAPER shows
-reaper-sandbox session save my-song.rpp
+reaper-sandbox session start
+reaper-sandbox lua 'reaper.CountTracks(0)'
 reaper-sandbox session stop
 ```
 
-`lua` runs any ReaScript code, with the full REAPER API and any installed extensions such as SWS. If REAPER can do something from a script, you can do it from here.
+[Take the five-minute tour](docs/install.md#five-minute-tour) to add a track, see the window and save a project.
 
-## Common tasks
+## Render a project
 
-**Open a project, change it, save a copy**
-
-```bash
-reaper-sandbox session start --open song.rpp
-reaper-sandbox lua --file add_reverb.lua
-reaper-sandbox session save song-with-reverb.rpp
-reaper-sandbox session stop
-```
-
-**Run a ReaScript and catch its errors**
+From the folder containing `song.rpp` and its media, run either command. Each opens its own REAPER and closes it when the render finishes.
 
 ```bash
-reaper-sandbox reascript my_script.lua --shot gui    # one-shot: fresh REAPER, run, screenshot, close
+reaper-sandbox render song.rpp --out mix/
+reaper-sandbox render song.rpp --stems --format flac --out stems/
 ```
 
-**Test a JSFX plugin**
+The first writes `mix/song.wav`. The second writes one FLAC per track. Existing outputs are protected unless you pass `--force`.
 
-```bash
-reaper-sandbox jsfx my_fx.jsfx --param 0=6 --shot ui
-```
-
-A plugin can load in REAPER and still be broken. This check finds code sections that never ran:
-
-![A JSFX with a syntax error caught in CI](docs/media/broken-jsfx.gif)
-
-**Render audio through FX and measure it**
-
-```bash
-reaper-sandbox audio signal sine sine.wav --level -12
-reaper-sandbox audio render --input sine.wav --jsfx my_fx.jsfx --out out.wav     # prints loudness, peaks and more as JSON
-reaper-sandbox audio render --input in.wav --jsfx my_fx.jsfx --out new.wav --reference golden.wav   # null test
-```
-
-**Run a Lua test suite in parallel REAPERs**
-
-```bash
-reaper-sandbox test tests/ -j 2
-```
-
-A test file returns `function(S) ... end`. `S` is a small helper library: `S.check(name, ok, detail)`, `S.sleep(seconds)`, `S.wait(fn)`, `S.new_track(name)`, `S.shot(name)`, `S.log(...)`. See [examples/tests](examples/tests).
-
-## Python library
-
-```python
-from reaper_sandbox import Session
-
-with Session.start(open="song.rpp") as s:          # stops REAPER when the block ends
-    s.lua("reaper.InsertTrackAtIndex(0, true)")
-    print(s.state()["tracks"])
-    s.save("song_mixed.rpp")
-```
-
-`Session.attach()` connects to a session started from the command line, and `Session.attach("name")` to a named one. `s.eval(code)` returns the result and raises `LuaError` if the Lua fails.
-
-## Scripting and CI
-
-- Add `--json` to `session`, `lua` and `state` for machine-readable output on stdout. Messages go to stderr.
-- Exit codes are fixed: `0` ok, `1` checks failed, `2` usage error, `3` environment problem (no REAPER, no session), `4` timeout, `5` Lua error, `130` interrupted.
-- Several sessions can run at once: `session start mix`, then `lua -s mix ...` or `REAPER_SANDBOX_SESSION=mix`.
-
-### GitHub Actions
-
-```yaml
-jobs:
-  reaper:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: thareeqroshan/reaper-sandbox@v0
-        with:
-          run: test tests -j 2
-```
-
-The action installs everything, caches REAPER and uploads screenshots. After it has run once in a job, later steps can call `reaper-sandbox` directly. [This repository's CI](.github/workflows/ci.yml) is a working example.
-
-### Docker
-
-```bash
-docker run --rm -v reaper-cache:/home/runner/.cache -v "$PWD/examples:/work/examples:ro" ghcr.io/thareeqroshan/reaper-sandbox script examples/extensions.lua
-```
-
-The image has no REAPER inside. It downloads the pinned build on first run and keeps it in the `reaper-cache` volume. To build the image yourself: `docker build -t reaper-sandbox .`
-
-## With AI agents
-
-Agents that can run shell commands use the CLI as it is. Add this to your project's `AGENTS.md` or `CLAUDE.md`:
-
-```markdown
-## REAPER
-- Start REAPER with `reaper-sandbox session start`, stop it with `reaper-sandbox session stop`.
-- Run ReaScript with `reaper-sandbox lua '<code>'` or `reaper-sandbox lua --file <file>`; inspect with `reaper-sandbox state --json`.
-- Exit code 5 means the Lua failed; the traceback is on stderr.
-```
-
-For chat apps without a shell there is a small MCP server: see [docs/editor.md](docs/editor.md).
+| I want to… | Start here |
+| --- | --- |
+| Deliver a mix, regions or stems | [Render a project](docs/render.md) · [Batch render](docs/batch.md) |
+| Measure loudness or find clipping | [Check a mix](docs/mix.md) |
+| Change a project and keep the original | [Edit with Lua](docs/edit.md) · [Python API](docs/python.md) |
+| Catch script errors and test effects | [ReaScript](docs/reascript.md) · [JSFX](docs/jsfx.md) · [Test suites](docs/tests.md) |
+| Automate a job | [GitHub Actions](docs/ci.md) · [Docker](docs/docker.md) · [AI agents](docs/agents.md) |
 
 ## How it works
 
-- **Hidden display.** On Linux, each REAPER gets its own Xvfb display and a fresh portable copy of REAPER with Dummy Audio, no update check and no plugin scan.
-- **Sessions without a daemon.** `session start` writes a session folder (in `~/.local/state/reaper-sandbox/sessions/`). A small Lua loop inside REAPER runs each command file dropped there and writes the answer back. REAPER itself is the only long-running process.
-- **Dialogs.** Known prompts are answered automatically and logged, so a stray message box can't hang a run.
-- **Pinned builds.** `setup` verifies REAPER and the extensions against SHA-256 checksums, so every machine runs the same binaries.
+Each REAPER runs with its own portable settings, virtual display and Dummy Audio. A Lua loop inside a live session reads commands from disk. No separate command server is needed. [How sessions work](docs/sessions.md).
 
-**Security:** Lua runs with your user's permissions. Run code you trust.
+Use trusted projects and code. Scripts have your account's permissions. Check [plugin and recording limits](docs/limits.md) before relying on a render.
 
 ## Licensing
 
-reaper-sandbox is licensed under [Apache-2.0](LICENSE). REAPER is commercial software from Cockos with a free evaluation period, so follow its license terms. If you have a license, put `reaper-license.rk` in `~/.cache/reaper-sandbox/`.
+reaper-sandbox is [Apache-2.0 licensed](LICENSE). REAPER is commercial software from Cockos with a free evaluation. It downloads separately. Put your own `reaper-license.rk` in `~/.cache/reaper-sandbox/`. [Licensing and deployment](docs/limits.md#licensing).
 
 Made by [Thareeq Roshan](https://thareeqroshan.com), technical sound designer.

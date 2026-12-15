@@ -1,27 +1,86 @@
-# First run
+# Install and start REAPER
 
-With uv and Git on Ubuntu x86_64, run this from a directory containing a trusted JSFX.
-The optional `--apt` authorizes sudo for missing system packages.
+On Linux x86_64 with Python 3.10 or newer, open a terminal in a writable folder. The examples use Bash. Run each line in order.
 
-```sh
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install reaper-sandbox
+reaper-sandbox setup --apt
+reaper-sandbox doctor
+```
+
+The first two lines create and activate a private Python environment for this folder. In a new terminal, return to that folder and run `. .venv/bin/activate` again.
+
+On Ubuntu, `--apt` uses sudo to install missing tools such as Xvfb, which provides the hidden screen. If you manage system packages yourself, run `reaper-sandbox setup` without that flag and follow the package hints. Setup downloads REAPER, SWS, js_ReaScriptAPI and ReaImGui and checks their SHA-256 hashes.
+
+Look for `ok` beside each required tool and REAPER. A dash beside the optional license or FFmpeg is fine for this tour. See [troubleshooting](troubleshooting.md) for `MISSING` entries and [licensing](limits.md#licensing) for the license location.
+
+## Five-minute tour
+
+Use a fresh folder for the outputs. Start a session named `tour` and ask how many tracks it has.
+
+```bash
+reaper-sandbox session start tour
+reaper-sandbox lua -s tour 'reaper.CountTracks(0)'
+```
+
+The answer should be `0`. Now add a track and inspect the same project.
+
+```bash
+reaper-sandbox lua -s tour 'local S = ... S.new_track("Drums")'
+reaper-sandbox state -s tour
+```
+
+Look for one track named Drums, as in the [CLI tour on Ubuntu](https://github.com/thareeqroshan/reaper-sandbox/actions/runs/49424736276). An empty track contains no audio yet.
+
+```text
+Project  (unsaved)
+Tempo    120 BPM   stopped   cursor 0.00 s   length 0.00 s
+Tracks   1   items 0
+    1. Drums                      +0.0 dB  pan +0.00  items 0
+```
+
+Save the window as a PNG and the project as an RPP. Check both files before stopping.
+
+```bash
+reaper-sandbox session screenshot -s tour main.png
+reaper-sandbox session save -s tour my-song.rpp
+ls -l main.png my-song.rpp
+```
+
+```bash
+reaper-sandbox session stop tour
+```
+
+The two files stay in your folder. Stopping discards unsaved work. Next, [render a project with audio](render.md) or [edit a copy with Lua](edit.md).
+
+## Run the repository examples
+
+The examples in the guides assume your terminal is at the repository root. To work from source, use Git and install the checkout in a virtual environment.
+
+```bash
+git clone https://github.com/thareeqroshan/reaper-sandbox.git
+cd reaper-sandbox
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
+reaper-sandbox setup --apt
+reaper-sandbox script examples/extensions.lua
+```
+
+The script checks the extension APIs inside REAPER. You can also [run it in Docker](docker.md).
+
+## Quick launcher
+
+With uv installed, run a trusted JSFX from its folder in one command.
+
+```bash
 uvx --python 3.12 --from reaper-sandbox reaper-sandbox-quick --apt jsfx gain.jsfx --shot gain
 ```
 
-With no command the quick launcher checks the installation. It caches REAPER,
-SWS, ReaImGui and js_ReaScriptAPI under `~/.cache/reaper-sandbox`. A lock
-serializes concurrent quick launches during setup. Use `reaper-sandbox setup`
-for explicit setup. Follow REAPER's evaluation and licensing terms.
+Look for `shots/gain.png`. The launcher checks the cache, fetches missing binaries and serializes setup across concurrent launches. Omit `--apt` if system tools are already installed. With no command it runs the installation check.
 
-## Docker Desktop or Docker Engine
+---
 
-From a repository checkout with Linux containers enabled, run:
-
-```sh
-docker build --platform linux/amd64 -t reaper-local .
-docker run --rm --platform linux/amd64 -v reaper-cache:/home/runner/.cache -v "${PWD}/examples:/work/examples:ro" reaper-local script examples/extensions.lua
-```
-
-The example checks all three extensions inside REAPER. The image downloads them
-at first run. On ARM hosts the runtime needs amd64 emulation. Use a writable
-mount owned by container UID 1000 for persistent screenshots. No published
-image or package registry is required.
+[All guides](README.md) · [Repository home](../README.md)

@@ -16,3 +16,7 @@ never a second confirmation. At the deadline the run fails and the runner
 terminates the process, escalating to a kill if necessary.
 For multiple instances, screenshots use `shots/shard-N/` and recordings get
 a `-shard-N` suffix. Single runs keep their original filenames.
+
+---
+
+[All guides](README.md) · [Repository home](../README.md)
