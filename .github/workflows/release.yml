@@ -1,6 +1,7 @@
 name: release
 
-# Push a tag like v0.1.0 to publish that version:
+# Push a tag like v0.1.0, or publish a release with a new tag from the GitHub UI
+# (the way to list the Action on the Marketplace), to publish that version:
 #   - the wheel and sdist to PyPI (trusted publishing, no token stored here)
 #   - the container image to ghcr.io/thareeqroshan/reaper-sandbox
 #   - a GitHub Release with generated notes and the built files
@@ -120,11 +121,15 @@ jobs:
         with:
           name: dist
           path: dist/
-      - name: Create the release
+      - name: Create the release, or add the files to one made in the GitHub UI
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            exit 0
+          fi
           flags=()
           case "$TAG" in *-*) flags+=(--prerelease) ;; esac
           gh release create "$TAG" dist/* --verify-tag --title "$TAG" --generate-notes "${flags[@]}"
