@@ -1,6 +1,6 @@
 """Run REAPER headless from the command line or Python: render projects, drive sessions, run scripts, test plugins."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from .session import LuaError, Session, SessionError, SessionNotFound, SessionTimeout  # noqa: E402
 
