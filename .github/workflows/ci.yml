@@ -160,7 +160,7 @@ jobs:
           reaper-sandbox session save /tmp/song-change/song.rpp
           reaper-sandbox session stop
           # keep this deliberate failure out of the job summary
-          set +e; GITHUB_STEP_SUMMARY= reaper-sandbox test /tmp/song-change/checks --trace-dir /tmp/song-change/results \
+          set +e; GITHUB_STEP_SUMMARY= reaper-sandbox test /tmp/song-change/checks -v --trace-dir /tmp/song-change/results \
             > /tmp/song-change/out.txt 2>&1; rc=$?; set -e
           cat /tmp/song-change/out.txt
           test "$rc" = 1

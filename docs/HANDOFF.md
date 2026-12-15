@@ -351,3 +351,21 @@ The pages in `docs/` were written against 0.1. These changes landed after them:
   `docs/tests.md` example): the exit-code table now covers every command, `--json` alone prints JSON on stdout,
   `--json FILE.json` still writes a file. `audio render` prints only JSON on stdout (the run report is on stderr).
 
+- **0.3: checks of projects and renders** (`docs/tests.md`, `docs/lua.md`, `docs/audio.md`, `docs/mix.md`,
+  `docs/ci.md`): tests can now work on real projects. New helpers on `S`: `S.open(path)` (no prompts; paths are
+  relative to the test file, as with `S.here(path)`), `S.render{stems=, regions=, format=, dir=}` (returns the
+  files, which land in `test-results/<test>/renders/` by default), `S.cli(...)` (runs any `reaper-sandbox`
+  command from inside REAPER and returns its JSON as a table, the exit code and stderr), `S.analyze(file)`,
+  `S.json(text)`, `S.use(name)`, and a fourth `data` argument on `S.check` (measured values, kept in `--json`).
+  `S.use("checks")` loads ready-made checks written only with those helpers: `loudness`, `true_peak`,
+  `no_clipping`, `not_silent`, `no_dropouts`, `snapshot`, `media_online`, `fx_online`, `no_solo` and `mix`
+  (open, render mix and stems, run them all). Users can copy the file and change it.
+  Snapshots: `reaper-sandbox audio snapshot FILE.wav SNAP.json [-u] [--tolerance DB]` compares a render with a
+  small committed JSON fingerprint (one line per second: loudness, balance, six bands) and says where it moved
+  ("0:16-0:24 low (60-250 Hz) +5.8 dB"). A missing snapshot is written, except under CI where it fails.
+  `test -u` (`--update-snapshots`) accepts every change. `test` writes `test-results/summary.md` and adds it to
+  the GitHub job summary. `audio analyze` gains `longest_silence_s`.
+  Action inputs: `results-artifact` (uploads `test-results/`), `results-path`, `pr-comment: true` (posts the
+  summary on the pull request and updates it on later pushes; needs `pull-requests: write`), `github-token`.
+  Example: `examples/song/` (a project kept in git, its checks, snapshots and a copyable workflow). It is one
+  showcase among others, not the headline.

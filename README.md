@@ -49,6 +49,7 @@ The first writes `mix/song.wav`. The second writes one FLAC per track. Existing 
 | Measure loudness or find clipping | [Check a mix](docs/mix.md) |
 | Change a project and keep the original | [Edit with Lua](docs/edit.md) · [Python API](docs/python.md) |
 | Catch script errors and test effects | [ReaScript](docs/reascript.md) · [JSFX](docs/jsfx.md) · [Test suites](docs/tests.md) |
+| Check projects and renders on every commit | [Test suites](docs/tests.md) · [Example: a song kept in git](examples/song) |
 | Automate a job | [GitHub Actions](docs/ci.md) · [Docker](docs/docker.md) · [AI agents](docs/agents.md) |
 
 ## How it works
