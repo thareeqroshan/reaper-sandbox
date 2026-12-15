@@ -13,6 +13,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -475,7 +476,7 @@ class Instance:
         self.raw_video = self.root / "screen.mp4"
 
     def log(self, msg: str) -> None:
-        print(f"[{self.cfg.tag}] {msg}", flush=True)
+        print(f"[{self.cfg.tag}] {msg}", file=sys.stderr, flush=True)
 
     def install(self, inst: Install) -> list[str]:
         written = copy_install(self.app, inst)

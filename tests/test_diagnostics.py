@@ -12,18 +12,18 @@ from reaper_sandbox import cli
 
 @unittest.skipUnless(all(shutil.which(x) for x in ("lua5.4", "Xvfb", "wmctrl")), "requires X11 and Lua")
 class Diagnostics(unittest.TestCase):
-    def exercise(self, command, path, work):
+    def exercise(self, command, path, work, code=1):
         result = work / "checks.json"
         rc = cli.main([command, str(path), "--reaper-dir", str(ROOT / "tests/fake_reaper"),
                        "--plugins-dir", str(work), "--shots-dir", str(work), "--json", str(result)])
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, code)
         return json.loads(result.read_text())["runs"][0]["result"]
 
     def test_trace_and_console(self):
         with tempfile.TemporaryDirectory() as d:
             script = Path(d) / "oops.lua"
             script.write_text('reaper.ShowConsoleMsg("before")\nreaper.defer(function() error("boom") end)')
-            data = self.exercise("reascript", script, Path(d))
+            data = self.exercise("reascript", script, Path(d), code=5)
             self.assertEqual(data["console"], ["before"])
             self.assertEqual(data["errors"][0]["line"], 2)
             self.assertIn("stack traceback", data["errors"][0]["traceback"])
