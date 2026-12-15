@@ -1,0 +1,7 @@
+// Copy this file and reaper-setup.sh into .devcontainer/ in your repository.
+// Works with VS Code Dev Containers, GitHub Codespaces and agents that build from a devcontainer.
+{
+  "name": "reaper-sandbox",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "postCreateCommand": "bash .devcontainer/reaper-setup.sh"
+}

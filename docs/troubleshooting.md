@@ -16,6 +16,8 @@ Return to the folder where you created the virtual environment and run `. .venv/
 
 `doctor` prints `MISSING` beside required tools or the REAPER path. On Ubuntu run `reaper-sandbox setup --apt`, then repeat `doctor`. If the system packages are already present, run `reaper-sandbox setup`. Check that you are using the same account and `REAPER_SANDBOX_HOME` as setup. A dash beside FFmpeg or a license file does not prevent the session tour.
 
+If setup stops with `download failed` and exit code 3, the network blocks one of its hosts. The hint names the host. See [Sandboxes with a firewall](agents.md#sandboxes-with-a-firewall).
+
 ## No current session
 
 If `session list` shows a running session named `mix`, use `reaper-sandbox session use mix`. If none are running, start one with `reaper-sandbox session start mix`. Check `REAPER_SANDBOX_SESSION` if commands still select an unexpected project. For a session marked `exited`, use `session stop NAME` to remove its stale folder before restarting.

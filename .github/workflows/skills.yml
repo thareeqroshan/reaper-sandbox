@@ -1,0 +1,48 @@
+name: skills
+
+# Evaluates the Agent Skills in skills/ and the Claude Code plugin manifests.
+on:
+  push:
+    paths: [skills/**, .claude-plugin/**, .github/workflows/skills.yml]
+  pull_request:
+    paths: [skills/**, .claude-plugin/**, .github/workflows/skills.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install the evaluators
+        run: |
+          python -m pip install -q skills-ref==0.1.1
+          go install github.com/agent-ecosystem/skill-validator/cmd/skill-validator@v1.8.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Agent Skills spec (skills-ref, the reference validator)
+        run: |
+          for d in skills/*/; do agentskills validate "$d"; done
+      - name: Structure, content and contamination (skill-validator)
+        run: skill-validator check skills/ --skip links --strict --emit-annotations
+      - name: Links (skill-validator)
+        # links to files added on a branch only resolve once merged, so dead links block only on main
+        continue-on-error: ${{ github.ref != 'refs/heads/main' }}
+        run: skill-validator check skills/ --only links --emit-annotations
+      - name: Claude Code plugin and marketplace
+        run: npx -y -p @anthropic-ai/claude-code claude plugin validate .
+      - name: Report
+        if: always()
+        run: skill-validator check skills/ -o markdown >> "$GITHUB_STEP_SUMMARY" || true
+

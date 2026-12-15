@@ -9,6 +9,23 @@ reaper-sandbox session stop agent
 
 An agent with a terminal can run the same commands as you. The state reply should show a track named Rain. This example discards the project after inspection. For a chat client without a terminal, [configure the local MCP server](editor.md). Its calls use separate temporary projects.
 
+## Agent skills
+
+The repository ships four [Agent Skills](https://agentskills.io) in [skills/](../skills). Claude Code, GitHub Copilot, Codex, Cursor and other clients that read `SKILL.md` load the right one when a task needs it. Each skill is a starting point that leads to the full CLI, Lua and ReaScript API, not a fixed workflow.
+
+| Skill | Use it to |
+| --- | --- |
+| [reaper-setup](../skills/reaper-setup/SKILL.md) | Install and check REAPER, including behind an agent firewall |
+| [reaper-session](../skills/reaper-session/SKILL.md) | Start a session and read or change a project with any Lua |
+| [reaper-render](../skills/reaper-render/SKILL.md) | Render mixes, stems and regions and measure the audio |
+| [reaper-checks](../skills/reaper-checks/SKILL.md) | Write and run tests that inspect anything in REAPER, locally or in CI |
+
+Install them in one of these ways:
+
+- Claude Code: `/plugin install reaper-sandbox --marketplace thareeqroshan/reaper-sandbox`
+- Any client, with the [skills CLI](https://github.com/vercel-labs/skills): `npx skills add thareeqroshan/reaper-sandbox`
+- By hand: copy the folders in `skills/` into your repository's skills folder. That is `.github/skills/` for Copilot, `.claude/skills/` for Claude Code and `.agents/skills/` for Codex. Your client's documentation lists its personal folder.
+
 ## Copy into client instructions
 
 Add this section to your project's `AGENTS.md` or `CLAUDE.md`.
@@ -17,6 +34,7 @@ Add this section to your project's `AGENTS.md` or `CLAUDE.md`.
 ## REAPER
 
 - Use the configured Linux environment. Check readiness with `reaper-sandbox doctor`.
+- If `reaper-sandbox setup` exits 3, follow its hint. Never download REAPER from a mirror. Ask for `www.reaper.fm` to be allowed instead.
 - Choose an unused session name with `reaper-sandbox session list`.
 - Start with `reaper-sandbox session start NAME --no-use`. Add `--open song.rpp` to edit a project.
 - Run trusted Lua with `reaper-sandbox lua -s NAME --file edit.lua`.
@@ -26,6 +44,28 @@ Add this section to your project's `AGENTS.md` or `CLAUDE.md`.
 - Stop only sessions you started with `reaper-sandbox session stop NAME`.
 - Preserve failing reports, screenshots and reference files. Report the first failed check and its detail.
 ```
+
+## Sandboxes with a firewall
+
+Cloud agents such as GitHub Copilot, Codex and Claude Code usually work behind a firewall that blocks `www.reaper.fm`. Install REAPER in the sandbox's setup step, which runs before the firewall starts or with its own network rules. `reaper-sandbox setup` downloads only from these hosts:
+
+- `www.reaper.fm` for REAPER
+- `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` and `raw.githubusercontent.com` for SWS, js_ReaScriptAPI and ReaImGui
+- PyPI and your distribution's package mirrors for the package and system tools
+
+Copy the file for your platform from [examples/agent-sandboxes](../examples/agent-sandboxes):
+
+| Platform | File | Where it goes |
+| --- | --- | --- |
+| GitHub Copilot cloud agent | [copilot-setup-steps.yml](../examples/agent-sandboxes/copilot-setup-steps.yml) | `.github/workflows/copilot-setup-steps.yml` on the default branch. These steps run outside the firewall. |
+| Codex cloud | [reaper-setup.sh](../examples/agent-sandboxes/reaper-setup.sh) | Paste into the environment's setup script, which has internet access. |
+| Claude Code cloud | [reaper-setup.sh](../examples/agent-sandboxes/reaper-setup.sh) | Paste into the environment's setup script and add `www.reaper.fm` to its allowed domains. The setup script follows the environment's network rules. |
+| Dev containers and Codespaces | [devcontainer.json](../examples/agent-sandboxes/devcontainer.json) and [reaper-setup.sh](../examples/agent-sandboxes/reaper-setup.sh) | `.devcontainer/` |
+| Any other sandbox | [reaper-setup.sh](../examples/agent-sandboxes/reaper-setup.sh) | Run it while the network is open, or allow the hosts above. |
+
+When a download is blocked, `setup` exits 3 and its hint names the hosts to allow. If the network can't be opened, download the official archive from www.reaper.fm on another machine and install it with `reaper-sandbox setup --from reaper786_linux_x86_64.tar.xz`. Setup refuses an archive whose SHA-256 differs from the pinned build.
+
+Agents should never fetch REAPER or its extensions from mirrors, package caches or other copies. REAPER's license does not allow redistribution, and an unofficial copy fails the checksum. Ask the person to allow the host instead.
 
 ## Discover the interface
 

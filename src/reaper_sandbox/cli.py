@@ -109,6 +109,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--sha256", default=None, help="checksum for a non-default REAPER version")
     s.add_argument("--no-imgui", action="store_true", help="skip ReaImGui")
     s.add_argument("--apt", action="store_true", help="install missing system packages with apt (uses sudo)")
+    s.add_argument("--from", dest="archive", default=None, metavar="FILE",
+                   help="install REAPER from an official archive downloaded elsewhere (checked against the pinned "
+                        "SHA-256), for networks that block www.reaper.fm")
 
     sub.add_parser("doctor", help="check that everything a run needs is installed")
 
@@ -538,7 +541,14 @@ def dispatch(args) -> int:
     if cli_session.handles(args.cmd):
         return cli_session.run(args)
     if args.cmd == "setup":
-        return setup_env.setup(args.reaper_version, args.sha256, imgui=not args.no_imgui, apt=args.apt)
+        archive = _existing_file(args.archive) if args.archive else None
+        try:
+            return setup_env.setup(args.reaper_version, args.sha256, imgui=not args.no_imgui, apt=args.apt,
+                                   archive=archive)
+        except setup_env.DownloadError as e:
+            raise cli_session.CliError(str(e), cli_session.ENVIRONMENT, e.hint) from None
+        except ValueError as e:  # checksum mismatch, or --from without a known checksum
+            raise cli_session.CliError(str(e), cli_session.USAGE if args.archive else cli_session.ENVIRONMENT) from None
     if args.cmd == "completion":
         from . import completion
 

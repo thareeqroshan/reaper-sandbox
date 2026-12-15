@@ -36,6 +36,11 @@ EXTENSIONS = {
         "b967a30b356f1c689ab457f2ce393b936267e4287939ece616e10d74399e2997",
     ),
 }
+# Every host `setup` downloads from. Agent sandboxes with a firewall must allow these, or run setup before the
+# firewall starts. GitHub release downloads redirect to its asset hosts.
+DOWNLOAD_HOSTS = ["www.reaper.fm", "github.com", "objects.githubusercontent.com",
+                  "release-assets.githubusercontent.com", "raw.githubusercontent.com"]
+AGENT_DOCS = "https://github.com/thareeqroshan/reaper-sandbox/blob/main/docs/agents.md#sandboxes-with-a-firewall"
 APT_PACKAGES = ["xvfb", "openbox", "xdotool", "wmctrl", "x11-utils", "imagemagick"]
 TOOLS = {"Xvfb": "xvfb", "xdotool": "xdotool", "wmctrl": "wmctrl", "import": "imagemagick"}
 
@@ -50,6 +55,34 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+class DownloadError(RuntimeError):
+    """A download that failed because of the network (blocked host, DNS, proxy refusal), not a bad checksum."""
+
+    def __init__(self, url: str, reason: object):
+        from urllib.parse import urlparse
+
+        self.url, self.host = url, urlparse(url).hostname or ""
+        super().__init__(f"download failed: {url}: {reason}")
+
+    @property
+    def hint(self) -> str:
+        return network_hint(self.host)
+
+
+def network_hint(host: str) -> str:
+    """What to do when `host` can't be reached: written for a person or an agent reading stderr."""
+    lines = [f"{host} could not be reached. A firewall or agent sandbox is probably blocking it.",
+             f"  - Allow these hosts: {', '.join(DOWNLOAD_HOSTS)}",
+             "  - Or run `reaper-sandbox setup` in the sandbox's setup step, before its firewall starts:",
+             f"    {AGENT_DOCS}"]
+    if host == "www.reaper.fm":
+        lines += ["  - Or download the official archive from www.reaper.fm on another machine and run",
+                  "    `reaper-sandbox setup --from FILE`. It is checked against the pinned SHA-256."]
+    lines.append("  Do not download REAPER or its extensions from mirrors or other unofficial copies. "
+                 "Ask the person to allow the host instead.")
+    return "\n".join(lines)
 
 
 def fetch(url: str, dest: Path, sha256: str = "", retries: int = 3) -> None:
@@ -75,7 +108,7 @@ def fetch(url: str, dest: Path, sha256: str = "", retries: int = 3) -> None:
         except Exception as exc:  # network trouble: retry
             last = exc
             tmp.unlink(missing_ok=True)
-    raise RuntimeError(f"download failed: {url}: {last}")
+    raise DownloadError(url, last)
 
 
 def missing_tools() -> list[str]:
@@ -89,7 +122,10 @@ def installed_version() -> str | None:
     return VERSION_FILE.read_text().strip() if VERSION_FILE.exists() else "unknown"
 
 
-def setup(version: str = REAPER_VERSION, sha256: str | None = None, imgui: bool = True, apt: bool = False) -> int:
+def setup(version: str = REAPER_VERSION, sha256: str | None = None, imgui: bool = True, apt: bool = False,
+          archive: Path | None = None) -> int:
+    """Install the pinned REAPER and extensions. `archive` is an official REAPER tarball downloaded elsewhere; it must
+    match the pinned checksum (or `sha256`). Raises DownloadError when a host can't be reached."""
     pkgs = missing_tools()
     if pkgs:
         cmd = ["sudo", "apt-get", "install", "-y", *APT_PACKAGES]
@@ -101,18 +137,31 @@ def setup(version: str = REAPER_VERSION, sha256: str | None = None, imgui: bool 
             print("[setup] missing system tools; install them with:\n  " + " ".join(cmd))
     if sha256 is None:
         sha256 = REAPER_SHA256 if version == REAPER_VERSION else ""
+    if archive is not None and not sha256:
+        raise ValueError(f"--from needs a checksum: pass --sha256 for REAPER {version}")
     current = installed_version()
+    if archive is not None and current == version:
+        print(f"[setup] REAPER {version} already at {REAPER_DIR}; ignoring {archive}")
     if current is not None and current != version:
         print(f"[setup] replacing cached REAPER {current} with {version}")
         shutil.rmtree(REAPER_DIR.parent)
         current = None
     if current is None:
-        print(f"[setup] downloading REAPER {version} (linux x86_64)" + ("" if sha256 else " without a checksum"))
         tar_path = CACHE / f"reaper{version}_linux_x86_64.tar.xz"
-        fetch(reaper_url(version), tar_path, sha256)
+        if archive is not None:
+            print(f"[setup] installing REAPER {version} from {archive}")
+            if sha256_file(archive) != sha256:
+                raise ValueError(f"checksum mismatch for {archive}: expected the official REAPER {version} archive "
+                                 f"({reaper_url(version)})")
+            tar_path = archive
+        else:
+            print(f"[setup] downloading REAPER {version} (linux x86_64)" + ("" if sha256 else " without a checksum"))
+            fetch(reaper_url(version), tar_path, sha256)
+        CACHE.mkdir(parents=True, exist_ok=True)
         with tarfile.open(tar_path) as tar:
             tar.extractall(CACHE, filter="tar")
-        tar_path.unlink(missing_ok=True)
+        if archive is None:
+            tar_path.unlink(missing_ok=True)
         VERSION_FILE.write_text(version + "\n")
     else:
         print(f"[setup] REAPER {version} already at {REAPER_DIR}")
