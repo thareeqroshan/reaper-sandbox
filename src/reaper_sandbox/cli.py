@@ -330,6 +330,11 @@ def snapshot_main(args) -> int:
     x, sr = _wav(args.file)
     fp = fingerprint.fingerprint(x, sr)
     snap = Path(args.snapshot)
+    try:  # say paths as the user would type them
+        shown = os.path.relpath(snap)
+        shown = str(snap) if shown.startswith("..") else shown
+    except ValueError:
+        shown = str(snap)
     res: dict = {"file": args.file, "snapshot": str(snap)}
     old = None
     if snap.exists():
@@ -338,19 +343,19 @@ def snapshot_main(args) -> int:
         except (ValueError, OSError) as e:
             raise cli_session.CliError(f"cannot read snapshot {snap}: {e}", cli_session.USAGE) from None
     if old is None and not args.update and os.environ.get("CI"):
-        res.update(ok=False, status="missing", summary=f"no snapshot at {snap}")
+        res.update(ok=False, status="missing", summary=f"no snapshot yet ({shown})")
         _emit_audio(args, "compare", res)
-        cli_session.err(f"FAIL {args.file}: no snapshot at {snap}")
+        cli_session.err(f"FAIL {args.file}: no snapshot yet ({shown})")
         cli_session.err("  hint: under CI a missing snapshot fails; write it with --update and commit it")
         return cli_session.CHECKS_FAILED
     if old is None:
         fingerprint.save(fp, snap)
-        res.update(ok=True, status="written", summary=f"wrote {snap}")
+        res.update(ok=True, status="written", summary=f"wrote {shown}")
     else:
         res.update(fingerprint.compare(old, fp, args.tolerance, args.floor))
         if args.update and res["status"] != "identical":
             fingerprint.save(fp, snap)
-            res.update(ok=True, status="updated", summary=f"updated {snap} (was: {res['summary']})")
+            res.update(ok=True, status="updated", summary=f"updated {shown} (was: {res['summary']})")
     _emit_audio(args, "compare", res)
     mark = "ok  " if res["ok"] else "FAIL"
     cli_session.err(f"{mark} {args.file}: {res['summary']}")
@@ -614,6 +619,7 @@ def run_tests(args, installs: list[sandbox.Install], t0: float) -> int:
     for test in tests:  # each test starts with an empty results folder
         shutil.rmtree(trace_dir / test.stem, ignore_errors=True)
     env["REAPER_SANDBOX_RESULTS"] = str(trace_dir)
+    env["REAPER_SANDBOX_CWD"] = os.getcwd()
     if args.update_snapshots:
         env["REAPER_SANDBOX_UPDATE_SNAPSHOTS"] = "1"
     if os.environ.get("CI"):  # under CI a missing snapshot fails instead of being written

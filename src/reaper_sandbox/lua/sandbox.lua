@@ -244,11 +244,14 @@ local function read_all(path)
 end
 
 -- Run the reaper-sandbox command line from inside REAPER: S.cli("audio", "analyze", wav) returns the decoded
--- JSON it printed, its exit code and its stderr. Every command with JSON output works this way.
+-- JSON it printed, its exit code and its stderr. Every command with JSON output works this way. Under
+-- `reaper-sandbox test` it runs in the folder the tests were started from.
 function S.cli(...)
   local py = os.getenv("REAPER_SANDBOX_PYTHON") or "python3"
   local pypath = os.getenv("REAPER_SANDBOX_PYTHONPATH")
-  local parts = { pypath and ("PYTHONPATH=" .. shell_quote(pypath)) or "", shell_quote(py), "-m", "reaper_sandbox" }
+  local cwd = os.getenv("REAPER_SANDBOX_CWD") -- run in the folder `reaper-sandbox test` was started from
+  local parts = { cwd and ("cd " .. shell_quote(cwd) .. " &&") or "", pypath and ("PYTHONPATH=" .. shell_quote(pypath)) or "",
+                  shell_quote(py), "-m", "reaper_sandbox" }
   for i = 1, select("#", ...) do parts[#parts + 1] = shell_quote(select(i, ...)) end
   local errf = os.tmpname()
   local pipe = assert(io.popen(table.concat(parts, " ") .. " 2>" .. shell_quote(errf)))

@@ -209,7 +209,7 @@ class ChecksEndToEndTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL t_loud: loudness media  -- -14.0 LUFS (allowed any to -16.0)".replace("media", "song.wav"), out)
         self.assertIn("FAIL t_loud: true peak song.wav", out)
-        self.assertIn("no snapshot at", out)
+        self.assertIn("no snapshot yet", out)
 
     def test_cli_and_json_from_lua(self):
         (self.d / "checks" / "t_cli.lua").write_text(

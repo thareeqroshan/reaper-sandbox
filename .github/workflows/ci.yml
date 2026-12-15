@@ -150,6 +150,29 @@ jobs:
           test "$rc" = 2   # refuses to overwrite without --force
       - name: Dry render nulls against its input
         run: reaper-sandbox audio render --input sine.wav --out render/dry.wav --reference sine.wav --threshold -90
+      - name: Checks catch a change to a project (examples/song with the bass turned up 6 dB)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -r examples/song /tmp/song-change
+          reaper-sandbox session start --open /tmp/song-change/song.rpp
+          reaper-sandbox lua 'reaper.SetMediaTrackInfo_Value(reaper.GetTrack(0, 0), "D_VOL", 2)'
+          reaper-sandbox session save /tmp/song-change/song.rpp
+          reaper-sandbox session stop
+          # keep this deliberate failure out of the job summary
+          set +e; GITHUB_STEP_SUMMARY= reaper-sandbox test /tmp/song-change/checks --trace-dir /tmp/song-change/results \
+            > /tmp/song-change/out.txt 2>&1; rc=$?; set -e
+          cat /tmp/song-change/out.txt
+          test "$rc" = 1
+          grep -q "FAIL t_mix: snapshot song  -- " /tmp/song-change/out.txt
+          grep -q "FAIL t_mix: snapshot stems/Bass  -- 0:00-0:16 loudness +6" /tmp/song-change/out.txt
+          grep -q "PASS t_mix: snapshot stems/Lead  -- identical" /tmp/song-change/out.txt
+          grep -q "before " /tmp/song-change/results/summary.md
+          test -s /tmp/song-change/results/t_mix/renders/stems/Bass.wav
+          test -s /tmp/song-change/results/t_mix/project.rpp
+          # accepting the change makes it pass
+          GITHUB_STEP_SUMMARY= reaper-sandbox test /tmp/song-change/checks -u --trace-dir /tmp/song-change/results
+          GITHUB_STEP_SUMMARY= reaper-sandbox test /tmp/song-change/checks --trace-dir /tmp/song-change/results
       - name: Test runner (statuses, failure trace, JUnit, --lf)
         shell: bash
         run: |
