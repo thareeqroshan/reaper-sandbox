@@ -32,18 +32,7 @@ Use `setup` without `--apt` if the system packages are already installed (xvfb, 
 Many agent sandboxes block `www.reaper.fm` by default. If `setup` can't reach it, don't look for REAPER anywhere else. Unofficial mirrors and copies aren't allowed. Tell the person who runs the sandbox to do one of these:
 
 - **Allow `www.reaper.fm`** in the sandbox's network or firewall settings. For GitHub Copilot's cloud agent, that's the [agent firewall allowlist](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/coding-agent/customize-the-agent-firewall).
-- **Run `setup` before the firewall starts**, in the sandbox's setup step. For Copilot, that's [`.github/workflows/copilot-setup-steps.yml`](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/coding-agent/customize-the-agent-environment):
-
-  ```yaml
-  name: Copilot setup steps
-  on: workflow_dispatch
-  jobs:
-    copilot-setup-steps:
-      runs-on: ubuntu-latest
-      steps:
-        - uses: actions/checkout@v4
-        - run: pip install reaper-sandbox && reaper-sandbox setup --apt
-  ```
+- **Run `setup` before the firewall starts**, in the sandbox's setup step. For Copilot, copy [`examples/agent-sandboxes/copilot-setup-steps.yml`](examples/agent-sandboxes/copilot-setup-steps.yml) to `.github/workflows/copilot-setup-steps.yml` ([GitHub's docs](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/coding-agent/customize-the-agent-environment)). [`examples/agent-sandboxes/`](examples/agent-sandboxes) also has a dev container and a plain setup script.
 
 REAPER and the extensions are cached in `~/.cache/reaper-sandbox` (or `$REAPER_SANDBOX_HOME`), so `setup` downloads only once per machine.
 
