@@ -21,6 +21,7 @@ Download REAPER and extensions. The pinned build is 786 (REAPER 7.86). [Installa
 | `--sha256 SHA256` | Checksum for a non-default REAPER version |
 | `--no-imgui` | Skip ReaImGui |
 | `--apt` | Install missing system packages with apt (uses sudo) |
+| `--from FILE` | Install REAPER from an official archive downloaded elsewhere, for networks that block www.reaper.fm. The file must match the pinned SHA-256 (or `--sha256`). [Sandboxes with a firewall](agents.md#sandboxes-with-a-firewall) |
 
 ## doctor
 

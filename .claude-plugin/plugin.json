@@ -1,0 +1,9 @@
+{
+  "name": "reaper-sandbox",
+  "description": "Skills for driving headless REAPER with reaper-sandbox: setup, live sessions with the full ReaScript API, rendering and audio checks, and test suites.",
+  "author": { "name": "Thareeq Roshan" },
+  "homepage": "https://github.com/thareeqroshan/reaper-sandbox",
+  "repository": "https://github.com/thareeqroshan/reaper-sandbox",
+  "license": "Apache-2.0",
+  "keywords": ["reaper", "reascript", "audio", "daw", "headless", "testing"]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "reaper-sandbox",
+  "description": "Agent skills for reaper-sandbox, the headless REAPER toolkit.",
+  "owner": {
+    "name": "Thareeq Roshan"
+  },
+  "plugins": [
+    {
+      "name": "reaper-sandbox",
+      "source": "./",
+      "description": "Skills for driving headless REAPER: setup, live sessions, rendering and checks."
+    }
+  ]
+}
