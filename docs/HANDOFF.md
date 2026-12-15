@@ -344,6 +344,8 @@ The pages in `docs/` were written against 0.1. These changes landed after them:
   Each failed test leaves `test-results/<test>/` with `project.rpp` (the project at the moment it failed),
   `screen.png`, `log.txt` and `rerun.txt`. `--json` adds a `tests` list. Exit code 1 if a test failed; skipped,
   xfailed and xpassed tests do not fail the run.
+- **0.2: shell completion** (`docs/install.md`, `docs/cli.md`): `reaper-sandbox completion bash|zsh|fish` prints
+  a completion script; `--help` shows where to save it. Commands, options, choices and session names complete.
 - **0.2: one-shot exit codes and JSON** (`docs/output.md` table rows for `jsfx`/`reascript`/`script`/`test`/`audio
   render` and the "Exit codes for session, lua, state and render" heading; `docs/cli.md` shared `--json FILE` row;
   `docs/tests.md` example): the exit-code table now covers every command, `--json` alone prints JSON on stdout,

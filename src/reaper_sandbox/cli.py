@@ -42,6 +42,18 @@ def add_common(p: argparse.ArgumentParser) -> None:
                    help="dialog answers, one per line: <title substring><TAB><text or button:ok|cancel>")
 
 
+COMPLETION_HELP = """print a shell completion script for bash, zsh or fish
+
+examples:
+  reaper-sandbox completion bash > ~/.local/share/bash-completion/completions/reaper-sandbox
+  reaper-sandbox completion zsh > ~/.zfunc/_reaper-sandbox      # with fpath+=(~/.zfunc) before compinit
+  reaper-sandbox completion fish > ~/.config/fish/completions/reaper-sandbox.fish
+  eval "$(reaper-sandbox completion bash)"                      # just this shell
+
+Open a new shell afterwards. Commands, options and choices complete; session names complete after
+`session stop`, `session use` and --session."""
+
+
 TEST_HELP = """run test files across parallel REAPER instances
 
 examples:
@@ -81,6 +93,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--apt", action="store_true", help="install missing system packages with apt (uses sudo)")
 
     sub.add_parser("doctor", help="check that everything a run needs is installed")
+
+    co = sub.add_parser("completion", help="print a shell completion script for bash, zsh or fish",
+                        description=COMPLETION_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    co.add_argument("shell", choices=["bash", "zsh", "fish"])
 
     j = sub.add_parser("jsfx", help="load a JSFX on a track, run audio, check it compiles, optionally screenshot it")
     j.add_argument("file")
@@ -449,6 +465,11 @@ def dispatch(args) -> int:
         return cli_session.run(args)
     if args.cmd == "setup":
         return setup_env.setup(args.reaper_version, args.sha256, imgui=not args.no_imgui, apt=args.apt)
+    if args.cmd == "completion":
+        from . import completion
+
+        sys.stdout.write(completion.SHELLS[args.shell](build_parser()))
+        return cli_session.OK
     if args.cmd == "doctor":
         return cli_session.OK if setup_env.doctor() == 0 else cli_session.ENVIRONMENT
     if args.cmd == "audio":
