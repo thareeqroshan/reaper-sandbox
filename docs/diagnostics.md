@@ -16,3 +16,7 @@ Batch JSFX, ReaScript, script and test runs retain calls to
 The first failure requests a full display capture. On success
 `failure_screenshot` names the PNG relative to the shots directory.
 A killed process cannot report Lua diagnostics. Check the run status and log first.
+
+---
+
+[All guides](README.md) · [Repository home](../README.md)

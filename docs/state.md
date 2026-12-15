@@ -1,5 +1,7 @@
 # Inspect a project
 
+For a running session use `reaper-sandbox state` for a summary or `reaper-sandbox state --json` for automation. The standalone reader below starts a fresh instance and exports more detail, including sends and individual FX parameters.
+
 Run on a configured installation. Standard output contains JSON. Logs go to stderr.
 
 ```sh
@@ -19,3 +21,7 @@ It cannot restore a session.
 
 Inside a Lua test, load the reader as shown in [t_state.lua](../examples/tests/t_state.lua)
 and call it at each point of interest.
+
+---
+
+[All guides](README.md) · [Repository home](../README.md)

@@ -20,3 +20,7 @@ null test (default residual limit -90 dBFS).
 WAV checks synchronously start a Python process per assertion, so use them after
 rendering. Set ASSERT_PYTHON for a virtual environment. Python callers can use
 `reaper_sandbox.assertions.metric` and `reference` directly for (passed, detail).
+
+---
+
+[All guides](README.md) · [Repository home](../README.md)

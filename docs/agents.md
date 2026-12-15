@@ -1,8 +1,31 @@
-# REAPER from a coding client
+# Use REAPER with an AI agent
 
-Start with a trusted checkout on Linux x86_64. Use the same Python environment for
-all commands. The client needs terminal access. Never infer MCP support from
-a package name. Query the installed build first.
+```bash
+reaper-sandbox session start agent --no-use
+reaper-sandbox lua -s agent 'local S = ... S.new_track("Rain")'
+reaper-sandbox state -s agent --json
+reaper-sandbox session stop agent
+```
+
+An agent with a terminal can run the same commands as you. The state reply should show a track named Rain. This example discards the project after inspection. For a chat client without a terminal, [configure the local MCP server](editor.md). Its calls use separate temporary projects.
+
+## Copy into client instructions
+
+Add this section to your project's `AGENTS.md` or `CLAUDE.md`.
+
+```markdown
+## REAPER
+
+- Use the configured Linux environment. Check readiness with `reaper-sandbox doctor`.
+- Choose an unused session name with `reaper-sandbox session list`.
+- Start with `reaper-sandbox session start NAME --no-use`. Add `--open song.rpp` to edit a project.
+- Run trusted Lua with `reaper-sandbox lua -s NAME --file edit.lua`.
+- Verify changes with `reaper-sandbox state -s NAME --json`.
+- Exit 5 means Lua failed. Read stderr or the JSON error field. After a timeout, inspect state before retrying.
+- Write requested edits to a new path with `reaper-sandbox session save -s NAME copy.rpp`.
+- Stop only sessions you started with `reaper-sandbox session stop NAME`.
+- Preserve failing reports, screenshots and reference files. Report the first failed check and its detail.
+```
 
 ## Discover the interface
 
@@ -21,20 +44,7 @@ it does not. This says nothing about runtime readiness.
 
 `host` lists cached files and missing tools. A cached extension still needs
 an in-REAPER API check. `modules` reports optional Python modules actually
-present. If a module is absent, skip that recipe. If the CLI includes
-`mcp`, inspect its help and use the server's own tool list. Otherwise use
-the terminal recipes below. Never supply invented server settings.
-
-## Copy into client instructions
-
-```text
-Work in the repository root. Read docs/agents.md.
-Show the command you intend to run. Use the existing environment.
-Ask before installing system packages or fetching plugins.
-Run the smallest relevant test. Preserve the exit code, report and screenshots.
-For failures, report the first failed check, its detail and the artifact path.
-Do not change a test or reference file to make a failure disappear.
-```
+present. If a module is absent, skip that recipe. The optional [editor server](editor.md) runs as a Python module.
 
 ## Recipes
 
@@ -73,3 +83,7 @@ Use these only when reported by the inventory.
 5. For a missing window, check the title and wait for it in the harness. For a repeatable prompt, see `--answers`. For recording, check ffmpeg. Never silently accept unknown dialogs.
 
 A portable REAPER has separate settings. Scripts and extensions still run as the host user.
+
+---
+
+[All guides](README.md) · [Repository home](../README.md)
