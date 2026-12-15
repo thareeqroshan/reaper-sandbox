@@ -4,7 +4,7 @@
 
 Let an AI agent or a script open your REAPER projects, change them, render them and check them, with no screen and no clicking. It runs REAPER hidden in the background, so it works in an agent's cloud sandbox, in GitHub Actions or on a server.
 
-![Claude Code, asked in plain words to turn the bass down, add a pad and render, does it in a hidden REAPER and shows a screenshot](docs/media/claude.gif)
+![Asking Claude Code to edit a REAPER song: it turns the bass down, adds a pad, renders the mix, reports the loudness and saves a screenshot](docs/media/claude.gif)
 
 ## Get started
 
@@ -40,7 +40,7 @@ reaper-sandbox session stop
 
 ### Give an AI agent a REAPER
 
-An agent runs the same commands you would, on your computer or in a cloud sandbox, and reads the results as text or JSON. The GIF at the top is a real Claude Code run on a GitHub Actions runner, drawn from its transcript. [AGENTS.md](AGENTS.md) tells the agent everything it needs. There's also an optional [MCP server](docs/editor.md).
+An agent runs the same commands you would, on your computer or in a cloud sandbox, and reads the results as text or JSON. The GIF at the top is Claude Code being asked, in plain words, to edit a song. [AGENTS.md](AGENTS.md) tells the agent everything it needs. There's also an optional [MCP server](docs/editor.md).
 
 ### Script REAPER
 
