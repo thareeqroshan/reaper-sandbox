@@ -178,7 +178,7 @@ def _series(check: dict) -> str:
     lines = [f"before {before}", f"after  {after}"]
     if "^" in marks:
         lines.append("       " + "".join(marks).rstrip())
-    return f"\n**{_cell(check.get('name'))}**, loudness over time ({lo:.0f} to {hi:.0f} LUFS):\n\n```text\n" + "\n".join(lines) + "\n```\n"
+    return f"**{_cell(check.get('name'))}**, loudness over time ({lo:.0f} to {hi:.0f} LUFS):\n\n```text\n" + "\n".join(lines) + "\n```\n"
 
 
 def markdown(tests: list[dict], seconds: float, title: str = "reaper-sandbox test") -> str:
@@ -187,6 +187,10 @@ def markdown(tests: list[dict], seconds: float, title: str = "reaper-sandbox tes
     bad = [t for t in tests if t["status"] in FAILED]
     head = f"### {'❌' if bad else '✅'} {title}: {summary(tests, seconds)}"
     out = [head, ""]
+    snaps = snapshot_counts(tests)
+    if snaps:
+        order = ("written", "updated", "changed", "missing", "unchanged")
+        out += ["Snapshots: " + ", ".join(f"{snaps[k]} {k}" for k in order if snaps.get(k)), ""]
     failing = [(t, c) for t in tests for c in t["checks"] if not c.get("ok")]
     if failing:
         out += ["| Test | Check | Result |", "| --- | --- | --- |"]
@@ -197,7 +201,9 @@ def markdown(tests: list[dict], seconds: float, title: str = "reaper-sandbox tes
             if t["reason"] and not t["checks"]:
                 out.append(f"| {_cell(t['name'])} | 💥 {t['status']} | {_cell(t['reason'])} |")
         for t, c in failing:
-            out.append(_series(c))
+            block = _series(c)
+            if block:
+                out += ["", block.rstrip("\n")]
     elif bad:
         out += ["| Test | Result |", "| --- | --- |"] + [f"| {_cell(t['name'])} | 💥 {_cell(t['reason'] or t['status'])} |" for t in bad]
     rows = []
