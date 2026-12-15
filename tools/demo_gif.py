@@ -1,13 +1,20 @@
-"""Render a short terminal-style GIF from a reaper-sandbox run: the command, its output line by line, then the
-REAPER window screenshot it took. Used by .github/workflows/demo-gif.yml; needs Pillow.
+"""Render a short terminal-style GIF from real reaper-sandbox runs: each command, its output line by line, then
+optionally a screenshot the run took. Used by .github/workflows/demo-media.yml; needs Pillow.
+
+One command and its log:
 
     python tools/demo_gif.py --cmd "reaper-sandbox jsfx broken.jsfx --shot broken" --log run.log \
         --shot shots/broken.png --caption "..." --out docs/media/broken-jsfx.gif
+
+Several commands, recorded by tools/record_tape.py:
+
+    python tools/demo_gif.py --tape tape.json --title "..." --shot shot.png --caption "..." --out demo.gif
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from pathlib import Path
 
@@ -58,17 +65,20 @@ def wrap(line: str, width: int) -> list[str]:
     return out
 
 
-def terminal(cmd: str, lines: list[str], cursor: bool) -> Image.Image:
+def terminal(rows: list[tuple[str, tuple, bool]], title: str = "") -> Image.Image:
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
     for i, c in enumerate([(240, 95, 87), (250, 190, 70), (90, 200, 90)]):
         d.ellipse((PAD + i * 20, 14, PAD + i * 20 + 11, 25), fill=c)
+    if title:
+        d.text((PAD + 72, 11), title, font=MONO, fill=DIM)
     y = 44
-    d.text((PAD, y), "$ ", font=MONO_B, fill=GREEN)
-    d.text((PAD + 20, y), cmd + ("_" if cursor and not lines else ""), font=MONO_B, fill=FG)
-    y += LINE + 6
-    for ln, c in lines[-MAX_LINES:]:
-        d.text((PAD, y), ln, font=MONO, fill=c)
+    for text, c, bold in rows[-MAX_LINES:]:
+        if bold:  # a command line: green prompt, bright command
+            d.text((PAD, y), "$ ", font=MONO_B, fill=GREEN)
+            d.text((PAD + 20, y), text, font=MONO_B, fill=FG)
+        else:
+            d.text((PAD, y), text, font=MONO, fill=c)
         y += LINE
     return img
 
@@ -87,29 +97,46 @@ def shot_frame(shot: Path, caption: str) -> Image.Image:
     return img
 
 
+def play(steps: list[tuple[str, str]], title: str) -> tuple[list[Image.Image], list[int]]:
+    chars = (W - 2 * PAD) // int(MONO.getlength("m"))
+    frames, durs, rows = [], [], []
+    for n, (cmd, out) in enumerate(steps):
+        cmd_rows = wrap(cmd, chars - 2)
+        for k in range(0, len(cmd) + 1, 3):  # type the command
+            typed = wrap(cmd[:k] + "_", chars - 2)
+            frames.append(terminal(rows + [(t, FG, True) for t in typed], title))
+            durs.append(40)
+        rows += [(t, FG, True) for t in cmd_rows]
+        frames.append(terminal(rows, title))
+        durs.append(500)
+        raw = [re.sub(r"\x1b\[[0-9;]*m", "", ln.rstrip()).expandtabs(4) for ln in out.splitlines()]
+        for ln in raw:  # output, one line at a time
+            for w in wrap(ln, chars):
+                rows.append((w, colour(ln.strip()), False))
+                frames.append(terminal(rows, title))
+                durs.append(900 if rows[-1][1] == RED and not w.startswith("    ") else 120)
+        durs[-1] = 1800 if n < len(steps) - 1 else 3000
+        if n < len(steps) - 1:
+            rows.append(("", FG, False))
+    return frames, durs
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--cmd", required=True)
-    p.add_argument("--log", required=True)
+    p.add_argument("--cmd", default="")
+    p.add_argument("--log", default="")
+    p.add_argument("--tape", default="", help="JSON list of {cmd, output} from tools/record_tape.py")
+    p.add_argument("--title", default="", help="text in the window's title bar")
     p.add_argument("--shot", default="")
     p.add_argument("--caption", default="")
     p.add_argument("--out", required=True)
     a = p.parse_args()
 
-    chars = (W - 2 * PAD) // int(MONO.getlength("m"))
-    raw = [re.sub(r"\x1b\[[0-9;]*m", "", ln.rstrip()) for ln in Path(a.log).read_text(errors="replace").splitlines()]
-    lines = [(w, colour(ln.strip())) for ln in raw for w in wrap(ln, chars)]
-
-    frames, durs = [], []
-    for n in range(0, len(a.cmd) + 1, 3):  # type the command
-        frames.append(terminal(a.cmd[:n], [], True))
-        durs.append(40)
-    frames.append(terminal(a.cmd, [], True))
-    durs.append(500)
-    for i in range(1, len(lines) + 1):  # output, one line at a time
-        frames.append(terminal(a.cmd, lines[:i], False))
-        durs.append(900 if lines[i - 1][1] == RED and not lines[i - 1][0].startswith("    ") else 160)
-    durs[-1] = 2500
+    if a.tape:
+        steps = [(s["cmd"], s["output"]) for s in json.loads(Path(a.tape).read_text())]
+    else:
+        steps = [(a.cmd, Path(a.log).read_text(errors="replace"))]
+    frames, durs = play(steps, a.title)
     if a.shot and Path(a.shot).exists():
         frames.append(shot_frame(Path(a.shot), a.caption))
         durs.append(4000)

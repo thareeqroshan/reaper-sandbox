@@ -1,0 +1,2 @@
+# Run Lua tests that open, render and check a project (recorded by demo-media.yml in a copy of examples/song)
+reaper-sandbox test checks -v

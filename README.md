@@ -1,65 +1,90 @@
 # reaper-sandbox
 
-Run [REAPER](https://www.reaper.fm/) on a hidden display from a terminal or Python. Render a folder of projects, edit a mix with Lua, or test a plugin in GitHub Actions.
+**Headless [REAPER](https://www.reaper.fm/) for AI agents, scripts and CI, on your machine or in the cloud.**
 
-**Linux x86_64 · Python 3.10+** · [Get started](docs/install.md) · [All guides](docs/README.md) · [CLI](docs/cli.md) · [Python](docs/python.md) · [Troubleshooting](docs/troubleshooting.md)
+Let an AI agent or a script open your REAPER projects, change them, render them and check them, with no screen and no clicking. It runs REAPER hidden in the background, so it works in an agent's cloud sandbox, in GitHub Actions or on a server.
 
-![A Lua script creates six tracks, writes MIDI parts and adjusts ReaEQ in REAPER](docs/media/session.gif)
+![Asking Claude Code to edit a REAPER song: it turns the bass down, adds a pad, renders the mix, reports the loudness and saves a screenshot](docs/media/claude.gif)
 
-## Install
+## Get started
 
-On Ubuntu, open a terminal in a working folder and run these commands. The setup step uses sudo for system packages and downloads a checksum-verified copy of REAPER.
+### With an AI agent
 
-```bash
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install reaper-sandbox
-reaper-sandbox setup --apt
-reaper-sandbox doctor
+Paste this to your agent (Claude Code, Codex, Copilot, Cursor and so on):
+
+```text
+Install reaper-sandbox with `pip install reaper-sandbox`, then follow
+https://github.com/thareeqroshan/reaper-sandbox/blob/main/AGENTS.md
+to set it up and use REAPER for me.
 ```
 
-Look for `ok` beside REAPER and the required tools. [Install from source or use Docker](docs/install.md).
+The agent installs REAPER and checks that everything works. In a cloud sandbox with a firewall, it needs to reach www.reaper.fm ([why and how](AGENTS.md#network)).
 
-## Try a session
+### Yourself
 
-A *session* is one hidden copy of REAPER that stays open between commands. This starts an empty project, prints `0` tracks and closes it.
+```bash
+pip install reaper-sandbox
+reaper-sandbox setup --apt     # downloads REAPER and the tools it needs
+reaper-sandbox doctor          # everything should say ok
+```
+
+Then start REAPER, run a line of ReaScript in it, and stop it:
 
 ```bash
 reaper-sandbox session start
-reaper-sandbox lua 'reaper.CountTracks(0)'
+reaper-sandbox lua 'reaper.CountTracks(0)'     # prints 0
 reaper-sandbox session stop
 ```
 
-[Take the five-minute tour](docs/install.md#five-minute-tour) to add a track, see the window and save a project.
+## What you can do with it
 
-## Render a project
+### Give an AI agent a REAPER
 
-From the folder containing `song.rpp` and its media, run either command. Each opens its own REAPER and closes it when the render finishes.
+An agent runs the same commands you would, on your computer or in a cloud sandbox, and reads the results as text or JSON. The GIF at the top is Claude Code being asked, in plain words, to edit a song. [AGENTS.md](AGENTS.md) tells the agent everything it needs. There's also an optional [MCP server](docs/editor.md).
 
-```bash
-reaper-sandbox render song.rpp --out mix/
-reaper-sandbox render song.rpp --stems --format flac --out stems/
+### Script REAPER
+
+Run any ReaScript from the terminal or [Python](docs/python.md), on a session that stays open between commands. Here a Lua script builds and mixes a small session:
+
+![A Lua script creates six tracks, writes MIDI parts and adjusts ReaEQ in a hidden REAPER](docs/media/session.gif)
+
+### Render
+
+Render a project, its stems or its regions, then measure the result. [Render guide](docs/render.md).
+
+![Rendering a mix and stems, then measuring loudness and peaks](docs/media/render.gif)
+
+### Test
+
+A test is a Lua function with checks in it, so it can check anything the ReaScript API can see:
+
+```lua
+return function(S)
+  S.new_track("Drums")
+  S.check("project has one track", reaper.CountTracks(0) == 1)
+end
 ```
 
-The first writes `mix/song.wav`. The second writes one FLAC per track. Existing outputs are protected unless you pass `--force`.
+Ready-made checks for loudness, peaks, clipping and missing media are written the same way, so you can copy and change them. [Writing tests](docs/tests.md).
 
-| I want to… | Start here |
-| --- | --- |
-| Deliver a mix, regions or stems | [Render a project](docs/render.md) · [Batch render](docs/batch.md) |
-| Measure loudness or find clipping | [Check a mix](docs/mix.md) |
-| Change a project and keep the original | [Edit with Lua](docs/edit.md) · [Python API](docs/python.md) |
-| Catch script errors and test effects | [ReaScript](docs/reascript.md) · [JSFX](docs/jsfx.md) · [Test suites](docs/tests.md) |
-| Check projects and renders on every commit | [Test suites](docs/tests.md) · [Example: a song kept in git](examples/song) |
-| Automate a job | [GitHub Actions](docs/ci.md) · [Docker](docs/docker.md) · [AI agents](docs/agents.md) |
+![reaper-sandbox test opening, rendering and checking a project](docs/media/test.gif)
 
-## How it works
+### Run it in CI
 
-Each REAPER runs with its own portable settings, virtual display and Dummy Audio. A Lua loop inside a live session reads commands from disk. No separate command server is needed. [How sessions work](docs/sessions.md).
+The [GitHub Action](docs/ci.md) runs any command in one step, and it also works in [Docker](docs/docker.md) or on any Linux server. With tests, it can post the results on each pull request. This is the comment from the [example song project](examples/song):
 
-Use trusted projects and code. Scripts have your account's permissions. Check [plugin and recording limits](docs/limits.md) before relying on a render.
+![The pull request comment as a change to the song fails its checks, is adjusted, and is accepted](docs/media/ci.gif)
+
+## Requirements
+
+reaper-sandbox runs on Linux (x86_64) with Python 3.10 or newer. That's what cloud agents, GitHub Actions and servers use. On a Mac or Windows PC, use it through a cloud agent or [Docker](docs/docker.md). `setup --apt` installs the system packages it needs, which asks for your password. [Install details](docs/install.md).
+
+## Learn more
+
+[All guides](docs/README.md) · [CLI reference](docs/cli.md) · [Writing tests](docs/tests.md) · [JSON and exit codes](docs/output.md) · [Troubleshooting](docs/troubleshooting.md)
 
 ## Licensing
 
-reaper-sandbox is [Apache-2.0 licensed](LICENSE). REAPER is commercial software from Cockos with a free evaluation. It downloads separately. Put your own `reaper-license.rk` in `~/.cache/reaper-sandbox/`. [Licensing and deployment](docs/limits.md#licensing).
+reaper-sandbox is [Apache-2.0](LICENSE). REAPER is commercial software from Cockos with a free evaluation, and it's downloaded separately. If you have a license, put your `reaper-license.rk` in `~/.cache/reaper-sandbox/`. See [licensing and limits](docs/limits.md#licensing).
 
 Made by [Thareeq Roshan](https://thareeqroshan.com), technical sound designer.
