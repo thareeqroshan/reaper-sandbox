@@ -145,6 +145,6 @@ For chat apps without a shell there is a small MCP server: see [docs/editor.md](
 
 ## Licensing
 
-reaper-sandbox is MIT-licensed. REAPER is commercial software from Cockos with a free evaluation period, so follow its license terms. If you have a license, put `reaper-license.rk` in `~/.cache/reaper-sandbox/`.
+reaper-sandbox is licensed under [Apache-2.0](LICENSE). REAPER is commercial software from Cockos with a free evaluation period, so follow its license terms. If you have a license, put `reaper-license.rk` in `~/.cache/reaper-sandbox/`.
 
 Made by [Thareeq Roshan](https://thareeqroshan.com), technical sound designer.

@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgtk-3-0 libasound2 libgl1 libgl1-mesa-dri libcurl4 libpulse0 libjack-jackd2-0 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE NOTICE ./
 COPY src ./src
 RUN pip install --no-cache-dir . && useradd --create-home runner
 USER runner
