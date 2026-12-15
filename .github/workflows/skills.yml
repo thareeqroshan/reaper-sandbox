@@ -37,8 +37,8 @@ jobs:
       - name: Structure, content and contamination (skill-validator)
         run: skill-validator check skills/ --skip links --strict --emit-annotations
       - name: Links (skill-validator)
-        # links to files added by a pull request only resolve on main once it is merged
-        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        # links to files added on a branch only resolve once merged, so dead links block only on main
+        continue-on-error: ${{ github.ref != 'refs/heads/main' }}
         run: skill-validator check skills/ --only links --emit-annotations
       - name: Claude Code plugin and marketplace
         run: npx -y -p @anthropic-ai/claude-code claude plugin validate .
