@@ -186,7 +186,8 @@ jobs:
           test "$(reaper-sandbox lua 'reaper.CountMediaItems(0)')" = 1
           reaper-sandbox session stop 2> hardening/stop.txt
           cat hardening/stop.txt
-          if grep -q "warning:" hardening/start.txt hardening/stop.txt; then echo "a dialog or unclean stop needed a fallback"; exit 1; fi
+          # the evaluation reminder is expected without a license key; any other fallback means a prompt got through
+          if grep "warning:" hardening/start.txt hardening/stop.txt | grep -v "evaluation reminder"; then echo "a dialog or unclean stop needed a fallback"; exit 1; fi
           reaper-sandbox script examples/tests/t_tracks.lua --env EXAMPLES="$PWD/examples" | tee hardening/script.txt || true
           if grep -q "did not quit" hardening/script.txt; then echo "REAPER did not quit when asked"; exit 1; fi
           sleep 1
