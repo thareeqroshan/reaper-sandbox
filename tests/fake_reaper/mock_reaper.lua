@@ -49,13 +49,29 @@ function reaper.GetSetProjectInfo_String(_, k, v, set) if set then projinfo[k] =
 function reaper.SetOnlyTrackSelected() end
 function reaper.SetEditCurPos() end
 function reaper.InsertMedia(p) media = p return 1 end
+local render_ext = { evaw = "wav", calf = "flac", l3pm = "mp3", vggo = "ogg" }
 function reaper.Main_OnCommand(id)
-  if id == 42230 and media and projinfo.RENDER_FILE then
-    local src = read(media)
-    local f = io.open(projinfo.RENDER_FILE .. "/" .. projinfo.RENDER_PATTERN .. ".wav", "wb")
-    f:write(src) f:close()
+  if id == 42230 and projinfo.RENDER_FILE then
+    local fmt = projinfo.RENDER_FORMAT or ""
+    local ext = render_ext[fmt] or "wav"
+    local data = media and read(media) or ("fake render " .. fmt)
+    -- stems (RENDER_SETTINGS & 2) give one file per selected track; regions add a "region" name
+    local names = {}
+    if ((projinfo.RENDER_SETTINGS or 0) & 2) ~= 0 then
+      for _, t in ipairs(tracks) do if t.selected then names[#names + 1] = t.name end end
+    else
+      names[1] = ""
+    end
+    local proj = (reaper.projfile or ""):match("([^/]*)%.rpp$") or ""
+    for _, tname in ipairs(names) do
+      local name = projinfo.RENDER_PATTERN:gsub("%$track", tname):gsub("%$project", proj):gsub("%$region", "Verse")
+      local f = io.open(projinfo.RENDER_FILE .. "/" .. name .. "." .. ext, "wb")
+      f:write(data) f:close()
+    end
   end
 end
+function reaper.SetTrackSelected(tr, sel) tr.selected = sel end
+function reaper.IsTrackSelected(tr) return tr.selected == true end
 function reaper.UpdateArrange() end
 function reaper.OnStopButton() end
 function reaper.GetTrackStateChunk() return true, "" end
@@ -110,6 +126,7 @@ end
 local projfile = ""
 function reaper.Main_openProject(name)
   projfile = name:gsub("^noprompt:", ""):gsub("^template:", "")
+  reaper.projfile = projfile
   tracks = {}
   for line in (read(projfile) or ""):gmatch("[^\n]+") do
     local tname = line:match('^%s*NAME "(.*)"$')

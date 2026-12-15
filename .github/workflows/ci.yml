@@ -113,6 +113,38 @@ jobs:
           print("output peak", peak)
           assert abs(peak - (-6.0)) < 0.1, peak
           PY
+      - name: Render a project (master, stems as FLAC, regions)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p render-test
+          cat > render-test/build.lua <<'LUA'
+          local wav = os.getenv("PWD") .. "/sine.wav"
+          for i, name in ipairs({"Drums", "Bass"}) do
+            reaper.InsertTrackAtIndex(i - 1, true)
+            local tr = reaper.GetTrack(0, i - 1)
+            reaper.GetSetMediaTrackInfo_String(tr, "P_NAME", name, true)
+            reaper.SetOnlyTrackSelected(tr)
+            reaper.SetEditCurPos(0, false, false)
+            reaper.InsertMedia(wav, 0)
+          end
+          reaper.AddProjectMarker2(0, true, 0, 1, "Verse", -1, 0)
+          return reaper.CountMediaItems(0)
+          LUA
+          reaper-sandbox session start --env PWD="$PWD"
+          test "$(reaper-sandbox lua --file render-test/build.lua)" = 2
+          reaper-sandbox session save render-test/song.rpp
+          reaper-sandbox session stop
+          reaper-sandbox render render-test/song.rpp --out render-test/mix
+          reaper-sandbox render render-test/song.rpp --stems --format flac --out render-test/stems --json | tee render-test/stems.json
+          reaper-sandbox render render-test/song.rpp --regions --out render-test/regions
+          ls -lR render-test
+          test -s render-test/mix/song.wav
+          test -s render-test/stems/Drums.flac && test -s render-test/stems/Bass.flac
+          test -s render-test/regions/Verse.wav
+          reaper-sandbox audio analyze render-test/mix/song.wav
+          set +e; reaper-sandbox render render-test/song.rpp --out render-test/mix; rc=$?; set -e
+          test "$rc" = 2   # refuses to overwrite without --force
       - name: Dry render nulls against its input
         run: reaper-sandbox audio render --input sine.wav --out render/dry.wav --reference sine.wav --threshold -90
       - uses: actions/upload-artifact@v4
