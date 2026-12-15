@@ -4,7 +4,7 @@ With uv and Git on Ubuntu x86_64, run this from a directory containing a trusted
 The optional `--apt` authorizes sudo for missing system packages.
 
 ```sh
-uvx --python 3.12 --from git+https://github.com/thareeqroshan/reaper-sandbox reaper-sandbox-quick --apt jsfx gain.jsfx --shot gain
+uvx --python 3.12 --from reaper-sandbox reaper-sandbox-quick --apt jsfx gain.jsfx --shot gain
 ```
 
 With no command the quick launcher checks the installation. It caches REAPER,

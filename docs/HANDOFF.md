@@ -37,7 +37,7 @@ Linux x86_64 and Python 3.10 or newer. Windows and macOS are planned but not ava
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-pip install git+https://github.com/thareeqroshan/reaper-sandbox     # will become `pip install reaper-sandbox` once released
+pip install reaper-sandbox
 reaper-sandbox setup --apt     # installs Xvfb etc. with sudo, then downloads and verifies REAPER
 reaper-sandbox doctor          # lists what is installed and what is missing
 ```
@@ -246,14 +246,14 @@ Errors: `SessionError` (base), `SessionNotFound`, `SessionTimeout`, `LuaError` (
 5. **Use it in CI (GitHub Actions):**
    ```yaml
    - uses: actions/checkout@v4
-   - uses: thareeqroshan/reaper-sandbox@main      # will become a version tag (v0) once released
+   - uses: thareeqroshan/reaper-sandbox@v0
      with:
        run: render song.rpp --stems --out stems/
    ```
    The `run` input is split like a command line but never passed to a shell, so `$VAR` and `$(...)` stay literal.
    After the action has run once, later steps can call `reaper-sandbox` directly. `.github/workflows/ci.yml` is a full working example.
-6. **Docker:** `docker build -t reaper-sandbox .` then
-   `docker run --rm -v "$PWD/examples:/work/examples:ro" reaper-sandbox script examples/extensions.lua`.
+6. **Docker:**
+   `docker run --rm -v reaper-cache:/home/runner/.cache -v "$PWD/examples:/work/examples:ro" ghcr.io/thareeqroshan/reaper-sandbox script examples/extensions.lua`.
    The image downloads REAPER on first run, and never contains it.
 7. **Test a JSFX or ReaScript** (developers): `jsfx`, `reascript`, `test` (see section 4).
 
