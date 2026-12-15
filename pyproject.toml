@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reaper-sandbox"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Run REAPER scripts, JSFX and test suites in a throwaway headless REAPER, locally or in CI"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,15 +12,33 @@ dependencies = ["numpy>=1.24"]
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Thareeq Roshan" }]
-keywords = ["reaper", "reascript", "jsfx", "testing", "ci", "audio"]
-classifiers = ["Operating System :: POSIX :: Linux", "Topic :: Multimedia :: Sound/Audio", "Topic :: Software Development :: Testing"]
+keywords = ["reaper", "reascript", "jsfx", "lua", "daw", "headless", "testing", "ci", "audio", "automation"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Multimedia :: Sound/Audio",
+  "Topic :: Software Development :: Testing",
+]
 
 [project.urls]
 Homepage = "https://github.com/thareeqroshan/reaper-sandbox"
+Source = "https://github.com/thareeqroshan/reaper-sandbox"
+Issues = "https://github.com/thareeqroshan/reaper-sandbox/issues"
+Changelog = "https://github.com/thareeqroshan/reaper-sandbox/releases"
 
 [project.scripts]
 reaper-sandbox-quick = "reaper_sandbox.quick:main"
 reaper-sandbox = "reaper_sandbox.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "reaper_sandbox.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
