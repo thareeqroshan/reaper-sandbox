@@ -17,6 +17,18 @@ inputs:
   shots-artifact:
     description: Name of the artifact that collects screenshots (empty to skip)
     default: reaper-sandbox-shots
+  results-path:
+    description: Folder that `test` writes its results to (its --trace-dir)
+    default: test-results
+  results-artifact:
+    description: "Name of the artifact that collects test results: renders, failure traces and summary.md (empty to skip)"
+    default: reaper-sandbox-results
+  pr-comment:
+    description: "On pull requests (and manual runs on a branch with an open pull request), post the test summary as a comment and keep it updated (`true` to turn on; needs `pull-requests: write`)"
+    default: "false"
+  github-token:
+    description: Token for the pull request comment
+    default: ${{ github.token }}
 runs:
   using: composite
   steps:
@@ -61,3 +73,20 @@ runs:
         name: ${{ inputs.shots-artifact }}
         path: shots
         if-no-files-found: ignore
+    - name: Upload test results
+      id: results
+      if: always() && inputs.results-artifact != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.results-artifact }}
+        path: ${{ inputs.results-path }}
+        overwrite: true
+        if-no-files-found: ignore
+    - name: Comment on the pull request
+      if: always() && inputs.pr-comment == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        SUMMARY_FILE: ${{ inputs.results-path }}/summary.md
+        ARTIFACT_URL: ${{ steps.results.outputs.artifact-url }}
+      run: python "$GITHUB_ACTION_PATH/tools/pr_comment.py"

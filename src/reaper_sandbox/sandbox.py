@@ -522,6 +522,9 @@ class Instance:
             "LIBGL_ALWAYS_SOFTWARE": "1",
             "REAPER_SANDBOX_OUT": str(out),
             "REAPER_SANDBOX_LIB": str(LUA_DIR / "sandbox.lua"),
+            # S.cli() runs this same reaper-sandbox from inside REAPER
+            "REAPER_SANDBOX_PYTHON": sys.executable,
+            "REAPER_SANDBOX_PYTHONPATH": str(Path(__file__).resolve().parent.parent),
         })
         env.update(cfg.env)
         self.env = env

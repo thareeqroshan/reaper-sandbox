@@ -1,0 +1,36 @@
+# The example in examples/song: render a REAPER project kept in git and check it on every change.
+# The same workflow, pointed at the released action, is examples/song/workflow.yml.
+name: example-song
+
+on:
+  push:
+    paths: ["examples/song/**", "src/**", "action.yml", "tools/**", ".github/workflows/example-song.yml"]
+  pull_request:
+    paths: ["examples/song/**", "src/**", "action.yml", "tools/**", ".github/workflows/example-song.yml"]
+  workflow_dispatch:
+    inputs:
+      update-snapshots:
+        description: Accept the current renders as the new snapshots
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          run: test examples/song/checks ${{ inputs.update-snapshots && '-u' || '' }}
+          pr-comment: true
+      - name: Commit accepted snapshots
+        if: inputs.update-snapshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add examples/song/checks/snapshots
+          if ! git diff --cached --quiet; then git commit -m "Accept new snapshots" && git push; fi

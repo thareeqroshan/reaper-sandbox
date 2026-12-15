@@ -133,6 +133,8 @@ function reaper.Main_openProject(name)
   for line in (read(projfile) or ""):gmatch("[^\n]+") do
     local tname = line:match('^%s*NAME "(.*)"$')
     if tname then tracks[#tracks + 1] = { name = tname, fx = {} } end
+    local file = line:match('^%s*FILE "(.*)"$')  -- the fake renders the project's last media file as its mix
+    if file then media = file:sub(1, 1) == "/" and file or ((projfile:match("^(.*)/") or ".") .. "/" .. file) end
   end
 end
 function reaper.EnumProjects(i) if i == -1 or i == 0 then return {}, projfile end return nil, "" end
@@ -154,6 +156,8 @@ function reaper.CountTrackMediaItems() return 0 end
 function reaper.GetMediaTrackInfo_Value(_, key) if key == "D_VOL" then return 1 end return 0 end
 function reaper.TrackFX_GetCount(tr) return #tr.fx end
 function reaper.TrackFX_GetEnabled() return true end
+function reaper.TrackFX_GetOffline() return false end
+function reaper.GetTrackName(tr) return true, tr.name end
 function reaper.NamedCommandLookup(name) if name == "_SWS_ABOUT" then return 55555 end return 0 end
 
 local startup = RES .. "/Scripts/__startup.lua"

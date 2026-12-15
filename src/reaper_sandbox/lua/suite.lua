@@ -1,6 +1,7 @@
 -- reaper-sandbox suite runner: runs every test file named in $REAPER_SANDBOX_TESTS one after another.
 --
--- Each test file returns function(S). Checks are prefixed with the test name; the project is cleared between tests.
+-- Each test file returns function(S). Checks are prefixed with the test name; the project is cleared between tests
+-- (a test that opened a project with S.open leaves an empty project behind). S.test is {name, file} of the test.
 -- Inside a test, S.skip(reason) stops it and marks it skipped, and S.xfail(reason) marks it as expected to fail.
 -- Every test gets a record in S.tests (name, file, status, seconds, and the checks and log lines it produced).
 -- When a test fails and $REAPER_SANDBOX_TRACE is set, its project, a screenshot and its log are saved under
@@ -41,6 +42,7 @@ S.run(function()
     S.clear()
     S._xfail = nil
     local rec = { name = name, file = path, check_from = #S.checks + 1, log_from = #S.logs + 1 }
+    S.test = { name = name, file = path }
     local t0 = reaper.time_precise()
     local skipped
     local fn, err = loadfile(path)
@@ -53,7 +55,7 @@ S.run(function()
       else
         -- prefix every check this test records
         local check = S.check
-        S.check = function(n, okc, detail) return check(name .. ": " .. n, okc, detail) end
+        S.check = function(n, okc, detail, data) return check(name .. ": " .. n, okc, detail, data) end
         local tok, terr = xpcall(test, function(e)
           if type(e) == "table" and e[SKIP] then return e end
           return debug.traceback(e, 2)
@@ -83,6 +85,14 @@ S.run(function()
     end
     S.tests[#S.tests + 1] = rec
     if rec.status == "failed" and trace then save_trace(rec) end
+    S.test = nil
+    if S._opened then  -- the test opened a project: the next one starts from an empty project again
+      local empty = S.OUT .. SEP .. "empty.rpp"
+      local f = io.open(empty, "w")
+      if f then f:write("<REAPER_PROJECT 0.1\n>\n") f:close() end
+      reaper.Main_openProject("noprompt:" .. empty)
+      S._opened = nil
+    end
     if rec.status == "failed" and exitfirst then break end
   end
   S.clear()
