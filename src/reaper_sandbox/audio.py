@@ -144,18 +144,34 @@ def _k_weighting(sr: int):
     return shelf, hp
 
 
-def _lfilter(x: np.ndarray, b, a) -> np.ndarray:
-    try:  # scipy is optional and much faster
+def _fft_filter(x: np.ndarray, *sections) -> np.ndarray:
+    """Biquads (b, a) applied in the frequency domain: the same result as _biquad after the first few
+    milliseconds, and fast in plain numpy."""
+    n = x.shape[0]
+    size = 1 << max(1, (n + 4096 - 1).bit_length())  # zero-pad so the filter's ring-out falls in the padding
+    z = np.exp(-1j * np.pi * np.arange(size // 2 + 1) / (size // 2))
+    h = np.ones_like(z)
+    for b, a in sections:
+        h *= (b[0] + b[1] * z + b[2] * z * z) / (a[0] + a[1] * z + a[2] * z * z)
+    return np.fft.irfft(np.fft.rfft(x, size, axis=0) * h[:, None], size, axis=0)[:n]
+
+
+def _k_filter(x: np.ndarray, sr: int) -> np.ndarray:
+    shelf, hp = _k_weighting(sr)
+    try:  # scipy is optional and exact
         from scipy.signal import lfilter
-        return lfilter(b, a, x, axis=0)
+        return lfilter(*hp, lfilter(*shelf, x, axis=0), axis=0)
     except ImportError:
-        return _biquad(x, b, a)
+        return _fft_filter(x, shelf, hp)
 
 
 def loudness_lufs(x: np.ndarray, sr: int) -> float:
     """Integrated loudness (BS.1770-4: 400 ms blocks, 75 % overlap, -70 LUFS absolute and -10 LU relative gates)."""
-    shelf, hp = _k_weighting(sr)
-    y = _lfilter(_lfilter(x, *shelf), *hp)
+    return gated_loudness(_k_filter(x, sr), sr)
+
+
+def gated_loudness(y: np.ndarray, sr: int) -> float:
+    """Integrated loudness of an already K-weighted signal (see loudness_lufs)."""
     blk, hop = int(0.4 * sr), int(0.1 * sr)
     if y.shape[0] < blk:
         return float("-inf")
@@ -181,17 +197,25 @@ def _db(v: float) -> float:
 
 def true_peak(x: np.ndarray, oversample: int = 4) -> float:
     """Inter-sample peak estimate by FFT oversampling (linear)."""
+    if x.ndim == 1:
+        x = x[:, None]
     n = x.shape[0]
     if n == 0:
         return 0.0
-    spec = np.fft.rfft(x, axis=0)
-    up = np.fft.irfft(spec, n * oversample, axis=0) * oversample
-    return float(np.max(np.abs(up)))
+    block, pad = 1 << 16, 256  # in overlapping blocks, so a long mix needs little memory
+    peak = 0.0
+    for start in range(0, n, block):
+        lo, hi = max(0, start - pad), min(n, start + block + pad)
+        seg = x[lo:hi]
+        up = np.fft.irfft(np.fft.rfft(seg, axis=0), seg.shape[0] * oversample, axis=0) * oversample
+        keep = up[(start - lo) * oversample:(min(n, start + block) - lo) * oversample]
+        peak = max(peak, float(np.max(np.abs(keep))))
+    return peak
 
 
 def analyze(x: np.ndarray, sr: int, silence_db: float = -60.0) -> dict:
-    """Machine-readable summary of a signal: duration, loudness, peaks, RMS, clipping, silence, DC offset,
-    and the frequency with the most energy."""
+    """Machine-readable summary of a signal: duration, loudness, peaks, RMS, clipping, silence (and the longest
+    silence between the first and last sound), DC offset, and the frequency with the most energy."""
     if x.ndim == 1:
         x = x[:, None]
     n, ch = x.shape
@@ -221,7 +245,14 @@ def analyze(x: np.ndarray, sr: int, silence_db: float = -60.0) -> dict:
         "sound_start_s": round(float(loud[0] * frame / sr), 3) if len(loud) else None,
         "sound_end_s": round(float((loud[-1] + 1) * frame / sr), 3) if len(loud) else None,
         "dominant_hz": round(dominant, 1) if dominant else None,
+        "longest_silence_s": round(_longest_gap(env > 10 ** (silence_db / 20)) * frame / sr, 3),
     }
+
+
+def _longest_gap(loud: np.ndarray) -> int:
+    """The longest run of quiet frames between the first and the last loud one."""
+    idx = np.nonzero(loud)[0]
+    return int(np.max(np.diff(idx)) - 1) if len(idx) > 1 else 0
 
 
 def analyze_file(path: str | Path) -> dict:

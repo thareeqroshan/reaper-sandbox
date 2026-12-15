@@ -39,8 +39,8 @@ local function capture()
 end
 
 local check = S.check
-function S.check(name, ok, detail)
-  check(name, ok, detail)
+function S.check(name, ok, detail, data)
+  check(name, ok, detail, data)
   if not ok then
     errors[#errors+1] = describe(S.checks[#S.checks])
     if not attempted and coroutine.isyieldable() then capture() end

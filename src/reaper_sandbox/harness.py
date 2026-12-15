@@ -1,4 +1,5 @@
-"""The `test` command's pieces that are not REAPER: per-test results, failure traces, the last-failed cache, JUnit XML.
+"""The `test` command's pieces that are not REAPER: per-test results, failure traces, the last-failed cache, JUnit XML
+and the Markdown summary.
 
 A suite run gives one output per REAPER instance (shard); lua/suite.lua puts a record for each test file in its
 result under "tests". `tests_of()` flattens them into one list of dicts:
@@ -66,11 +67,9 @@ def save_traces(outputs: list[dict], tests: list[dict], trace_dir: Path, rerun: 
             continue
         for d in Path(src).iterdir():
             if d.name in failed:
-                dest = trace_dir / d.name
-                if dest.exists():
-                    shutil.rmtree(dest)
+                dest = trace_dir / d.name  # may already hold the test's own files (renders)
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(d, dest)
+                shutil.copytree(d, dest, dirs_exist_ok=True)
                 found[d.name] = dest
         shutil.rmtree(src, ignore_errors=True)
     for name, t in failed.items():
@@ -132,3 +131,69 @@ def junit_xml(tests: list[dict], seconds: float, name: str = "reaper-sandbox") -
             ET.SubElement(case, "system-out").text = "\n".join(t["log"])
     ET.indent(suite)
     return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(suite, encoding="unicode") + "\n"
+
+
+MARKS = {"passed": "✅", "failed": "❌", "error": "💥", "skipped": "⏭️", "xfailed": "➖", "xpassed": "⚠️"}
+
+
+def _cell(text: str) -> str:
+    return str(text).replace("|", "\\|").replace("\n", " ").strip()
+
+
+def _series(check: dict) -> str:
+    """Before/after loudness lines for a check whose data has a "series" (as snapshot checks do)."""
+    from . import fingerprint
+
+    data = check.get("data") or {}
+    s = data.get("series") if isinstance(data, dict) else None
+    if not isinstance(s, dict) or not s.get("before") or not s.get("after"):
+        return ""
+    vals = [v for v in s["before"] + s["after"] if isinstance(v, (int, float)) and v > -70]
+    if not vals:
+        return ""
+    lo, hi = min(vals) - 1, max(vals) + 1
+    before = fingerprint.sparkline(s["before"], lo, hi)
+    after = fingerprint.sparkline(s["after"], lo, hi)
+    width, n = len(after), max(len(s["after"]), 1)
+    win = float(s.get("window_s") or 1)
+    marks = [" "] * width
+    for c in data.get("changes") or []:
+        a = int(c["start_s"] / win * width / n)
+        b = max(a + 1, int(round(c["end_s"] / win * width / n)))
+        for i in range(a, min(b, width)):
+            marks[i] = "^"
+    lines = [f"before {before}", f"after  {after}"]
+    if "^" in marks:
+        lines.append("       " + "".join(marks).rstrip())
+    return f"\n**{_cell(check.get('name'))}**, loudness over time ({lo:.0f} to {hi:.0f} LUFS):\n\n```text\n" + "\n".join(lines) + "\n```\n"
+
+
+def markdown(tests: list[dict], seconds: float, title: str = "reaper-sandbox test") -> str:
+    """A Markdown report of a test run for a CI job summary or a pull request comment: the outcome, every failed
+    check with its detail, then all checks in a collapsed section."""
+    bad = [t for t in tests if t["status"] in FAILED]
+    head = f"### {'❌' if bad else '✅'} {title}: {summary(tests, seconds)}"
+    out = [head, ""]
+    failing = [(t, c) for t in tests for c in t["checks"] if not c.get("ok")]
+    if failing:
+        out += ["| Test | Check | Result |", "| --- | --- | --- |"]
+        for t, c in failing:
+            name = str(c.get("name", "")).removeprefix(t["name"] + ": ")
+            out.append(f"| {_cell(t['name'])} | ❌ {_cell(name)} | {_cell(c.get('detail', ''))} |")
+        for t in bad:
+            if t["reason"] and not t["checks"]:
+                out.append(f"| {_cell(t['name'])} | 💥 {t['status']} | {_cell(t['reason'])} |")
+        for t, c in failing:
+            out.append(_series(c))
+    elif bad:
+        out += ["| Test | Result |", "| --- | --- |"] + [f"| {_cell(t['name'])} | 💥 {_cell(t['reason'] or t['status'])} |" for t in bad]
+    rows = []
+    for t in tests:
+        rows.append(f"| {MARKS.get(t['status'], '')} {_cell(t['name'])} | | {t['status']}" +
+                    (f": {_cell(t['reason'])}" if t["reason"] else "") + f" ({t['seconds']:.1f} s) |")
+        for c in t["checks"]:
+            name = str(c.get("name", "")).removeprefix(t["name"] + ": ")
+            rows.append(f"| | {'✅' if c.get('ok') else '❌'} {_cell(name)} | {_cell(c.get('detail', ''))} |")
+    out += ["", f"<details{'' if bad else ' open'}><summary>All {len(tests)} test(s)</summary>", "",
+            "| Test | Check | Result |", "| --- | --- | --- |", *rows, "", "</details>", ""]
+    return "\n".join(out)

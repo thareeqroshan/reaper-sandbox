@@ -16,6 +16,15 @@
 --   S.env(name)                 read an environment variable passed with --env
 --   S.render(path, opts)        offline-render the project (master mix) to a WAV; opts: srate, channels, tail_ms, float
 --   S.main_shot(name)           screenshot REAPER's main window
+--   S.check(name, ok, detail, data)  data: a table of measured values, kept in the JSON results
+--   S.here(path)                a path relative to the running test file (absolute paths are kept)
+--   S.open(path)                open a project (.rpp) without prompts; relative paths are from the test file
+--   S.render(opts)              render the project; returns the list of files. opts: dir, stems, regions,
+--                               format (wav, flac, mp3, ogg), pattern, srate, tail_ms
+--   S.cli(...)                  run a reaper-sandbox command and return its JSON as a table, exit code, stderr
+--   S.analyze(file)             loudness, peaks, clipping, silence of a WAV (reaper-sandbox audio analyze)
+--   S.use(name)                 load a bundled Lua library, e.g. S.use("checks")
+--   S.json(text)                decode JSON into Lua tables
 -- Results go to $REAPER_SANDBOX_OUT/result.json, which the Python side reads.
 local S = {}
 local OUT = os.getenv("REAPER_SANDBOX_OUT") or reaper.GetResourcePath()
@@ -31,8 +40,9 @@ function S.log(...)
   S.logs[#S.logs + 1] = table.concat(t, " ")
 end
 
-function S.check(name, ok, detail)
-  S.checks[#S.checks + 1] = { name = name, ok = not not ok, detail = detail ~= nil and tostring(detail) or "" }
+function S.check(name, ok, detail, data)
+  S.checks[#S.checks + 1] = { name = name, ok = not not ok, detail = detail ~= nil and tostring(detail) or "",
+                              data = type(data) == "table" and data or nil }
   return ok
 end
 
@@ -107,7 +117,81 @@ function S.caption(text)
   S.log("caption", text)
 end
 
+local function is_abs(p) return p:sub(1, 1) == "/" or p:match("^%a:[/\\]") ~= nil end
+
+function S.here(path)
+  if is_abs(path) then return path end
+  local file = S.test and S.test.file or ""
+  local dir = file:match("^(.*)[/\\]") or "."
+  return dir .. SEP .. path
+end
+
+function S.open(path)
+  local p = S.here(path)
+  if not reaper.file_exists(p) then error("S.open: no such project: " .. p, 2) end
+  reaper.Main_openProject("noprompt:" .. p)
+  S._opened = p
+  S.log("open", p)
+  return p
+end
+
+-- S.render(opts) renders the project into a folder and returns the files; S.render("/abs/out.wav", opts) is the
+-- older form: the master mix to one WAV, returning true when it was written.
+local FORMATS = { wav = "ZXZhdxgA", flac = "calf", mp3 = "l3pm", ogg = "vggo" }
+local stagen = 0
+local analyzed = {} -- S.analyze results by file, until the next S.render
 function S.render(path, opts)
+  if type(path) == "table" or path == nil then
+    opts = path or {}
+    local dir = opts.dir and S.here(opts.dir) or S.results_dir("renders")
+    local fmt = FORMATS[opts.format or "wav"] or error("S.render: unknown format " .. tostring(opts.format), 2)
+    stagen = stagen + 1
+    local stage = dir .. SEP .. ".stage" .. stagen
+    reaper.RecursiveCreateDirectory(stage, 0)
+    local pattern = opts.pattern
+    if not pattern then
+      local parts = {}
+      if opts.regions then parts[#parts + 1] = "$region" end
+      if opts.stems then parts[#parts + 1] = "$track" end
+      pattern = #parts > 0 and table.concat(parts, "-") or "$project"
+    end
+    local sel = {}
+    if opts.stems then
+      for i = 0, reaper.CountTracks(0) - 1 do
+        local tr = reaper.GetTrack(0, i)
+        sel[i] = reaper.IsTrackSelected(tr)
+        reaper.SetTrackSelected(tr, true)
+      end
+    end
+    reaper.GetSetProjectInfo_String(0, "RENDER_FILE", stage, true)
+    reaper.GetSetProjectInfo_String(0, "RENDER_PATTERN", pattern, true)
+    reaper.GetSetProjectInfo_String(0, "RENDER_FORMAT", fmt, true)
+    reaper.GetSetProjectInfo(0, "RENDER_SETTINGS", opts.stems and 3 or 0, true)
+    reaper.GetSetProjectInfo(0, "RENDER_BOUNDSFLAG", opts.regions and 3 or 1, true)
+    reaper.GetSetProjectInfo(0, "RENDER_SRATE", opts.srate or 0, true)
+    reaper.GetSetProjectInfo(0, "RENDER_TAILFLAG", (opts.tail_ms or 0) > 0 and 0xFF or 0, true)
+    reaper.GetSetProjectInfo(0, "RENDER_TAILMS", opts.tail_ms or 0, true)
+    reaper.Main_OnCommand(42230, 0) -- File: Render project, using the most recent render settings, auto-close
+    analyzed = {}
+    for i, was in pairs(sel) do reaper.SetTrackSelected(reaper.GetTrack(0, i), was) end
+    local files = {}
+    reaper.EnumerateFiles(stage, -1) -- drop REAPER's cached listing
+    local i = 0
+    while true do
+      local name = reaper.EnumerateFiles(stage, i)
+      if not name then break end
+      local dest = dir .. SEP .. name
+      os.remove(dest)
+      os.rename(stage .. SEP .. name, dest)
+      files[#files + 1] = dest
+      i = i + 1
+    end
+    os.remove(stage)
+    table.sort(files)
+    S.log("render", #files .. " file(s) in " .. dir)
+    if #files == 0 then return nil, "REAPER rendered nothing (is the project empty?)" end
+    return files
+  end
   opts = opts or {}
   local dir, name = path:match("^(.*)[/\\]([^/\\]+)%.[wW][aA][vV]$")
   if not dir then error("S.render: path must be an absolute .wav path: " .. tostring(path)) end
@@ -122,6 +206,7 @@ function S.render(path, opts)
   reaper.GetSetProjectInfo(0, "RENDER_TAILFLAG", (opts.tail_ms or 0) > 0 and 0xFF or 0, true)
   reaper.GetSetProjectInfo(0, "RENDER_TAILMS", opts.tail_ms or 0, true)
   os.remove(path)
+  analyzed = {}
   reaper.Main_OnCommand(42230, 0) -- File: Render project, using the most recent render settings, auto-close
   local ok = S.wait(function() return reaper.file_exists(path) end, opts.timeout or 30)
   S.log("render", path, ok and "ok" or "missing")
@@ -138,6 +223,139 @@ end
 
 function S.clear()
   for i = reaper.CountTracks(0) - 1, 0, -1 do reaper.DeleteTrack(reaper.GetTrack(0, i)) end
+end
+
+-- Where a test's files go: <results>/<test name>/<sub>, created on first use.
+function S.results_dir(sub)
+  local root = os.getenv("REAPER_SANDBOX_RESULTS") or (OUT .. SEP .. "results")
+  local dir = root .. SEP .. (S.test and S.test.name or "run") .. (sub and (SEP .. sub) or "")
+  reaper.RecursiveCreateDirectory(dir, 0)
+  return dir
+end
+
+local function shell_quote(v) return "'" .. tostring(v):gsub("'", "'\\''") .. "'" end
+
+local function read_all(path)
+  local f = io.open(path, "rb")
+  if not f then return "" end
+  local s = f:read("a")
+  f:close()
+  return s
+end
+
+-- Run the reaper-sandbox command line from inside REAPER: S.cli("audio", "analyze", wav) returns the decoded
+-- JSON it printed, its exit code and its stderr. Every command with JSON output works this way.
+function S.cli(...)
+  local py = os.getenv("REAPER_SANDBOX_PYTHON") or "python3"
+  local pypath = os.getenv("REAPER_SANDBOX_PYTHONPATH")
+  local parts = { pypath and ("PYTHONPATH=" .. shell_quote(pypath)) or "", shell_quote(py), "-m", "reaper_sandbox" }
+  for i = 1, select("#", ...) do parts[#parts + 1] = shell_quote(select(i, ...)) end
+  local errf = os.tmpname()
+  local pipe = assert(io.popen(table.concat(parts, " ") .. " 2>" .. shell_quote(errf)))
+  local out = pipe:read("a")
+  local _, _, code = pipe:close()
+  local err = read_all(errf):gsub("%s+$", "")
+  os.remove(errf)
+  local ok, data = pcall(S.json, out)
+  return ok and data or nil, code or 0, err ~= "" and err or out
+end
+
+function S.analyze(file)
+  if analyzed[file] then return analyzed[file] end
+  local data, _, err = S.cli("audio", "analyze", file)
+  if not data then error("S.analyze: " .. tostring(err), 2) end
+  analyzed[file] = data
+  return data
+end
+
+-- Bundled Lua libraries (lua/<name>.lua next to this file), loaded once with S.
+local libs = {}
+function S.use(name)
+  if not libs[name] then
+    local dir = (os.getenv("REAPER_SANDBOX_LIB") or ""):match("^(.*)[/\\]") or "."
+    libs[name] = assert(loadfile(dir .. SEP .. name .. ".lua"))(S)
+  end
+  return libs[name]
+end
+
+-- minimal JSON decoder (objects, arrays, strings, numbers, true/false/null)
+function S.json(text)
+  local pos = 1
+  local function ws() pos = text:find("[^ \t\r\n]", pos) or #text + 1 end
+  local value
+  local function str()
+    local out, i = {}, pos + 1
+    while true do
+      local c = text:sub(i, i)
+      if c == "" then error("unterminated string") end
+      if c == '"' then pos = i + 1 return table.concat(out) end
+      if c == "\\" then
+        local e = text:sub(i + 1, i + 1)
+        if e == "u" then
+          local cp = tonumber(text:sub(i + 2, i + 5), 16)
+          if cp >= 0xD800 and cp <= 0xDBFF and text:sub(i + 6, i + 7) == "\\u" then
+            cp = 0x10000 + (cp - 0xD800) * 0x400 + (tonumber(text:sub(i + 8, i + 11), 16) - 0xDC00)
+            i = i + 6
+          end
+          out[#out + 1] = utf8.char(cp)
+          i = i + 6
+        else
+          out[#out + 1] = ({ b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" })[e] or e
+          i = i + 2
+        end
+      else
+        local j = text:find('["\\]', i) or #text + 1
+        out[#out + 1] = text:sub(i, j - 1)
+        i = j
+      end
+    end
+  end
+  function value()
+    ws()
+    local c = text:sub(pos, pos)
+    if c == "{" then
+      local t = {}
+      pos = pos + 1 ws()
+      if text:sub(pos, pos) == "}" then pos = pos + 1 return t end
+      repeat
+        ws()
+        local k = str()
+        ws()
+        if text:sub(pos, pos) ~= ":" then error("expected ':' at " .. pos) end
+        pos = pos + 1
+        t[k] = value()
+        ws()
+        c = text:sub(pos, pos)
+        pos = pos + 1
+      until c ~= ","
+      if c ~= "}" then error("expected '}' at " .. pos - 1) end
+      return t
+    elseif c == "[" then
+      local t = {}
+      pos = pos + 1 ws()
+      if text:sub(pos, pos) == "]" then pos = pos + 1 return t end
+      repeat
+        t[#t + 1] = value()
+        ws()
+        c = text:sub(pos, pos)
+        pos = pos + 1
+      until c ~= ","
+      if c ~= "]" then error("expected ']' at " .. pos - 1) end
+      return t
+    elseif c == '"' then
+      return str()
+    end
+    local lit = text:match("^%-?[%d%.eE%+%-]+", pos)
+    if lit then pos = pos + #lit return tonumber(lit) end
+    for _, w in ipairs({ { "true", true }, { "false", false }, { "null", nil } }) do
+      if text:sub(pos, pos + #w[1] - 1) == w[1] then pos = pos + #w[1] return w[2] end
+    end
+    error("unexpected " .. (c == "" and "end of JSON" or ("'" .. c .. "' at " .. pos)))
+  end
+  local v = value()
+  ws()
+  if pos <= #text then error("trailing text at " .. pos) end
+  return v
 end
 
 -- minimal JSON encoder for the results file

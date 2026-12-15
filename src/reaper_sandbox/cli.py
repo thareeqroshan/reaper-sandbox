@@ -64,7 +64,25 @@ examples:
 
 A test file returns function(S). Inside it: S.check(name, ok, detail) records a check, S.skip(reason) skips the
 test, S.xfail(reason) marks it as expected to fail. Each failed test leaves its project (.rpp), a screenshot,
-its log and the command to rerun it in test-results/<test>/."""
+its log and the command to rerun it in test-results/<test>/. Files a test writes (S.render's renders) go there
+too, and a Markdown summary goes to test-results/summary.md (and to the job summary on GitHub Actions).
+
+Checks for projects and renders: local C = S.use("checks"), then C.mix{project = "song.rpp", snapshot = true},
+C.loudness(file, {min = -16, max = -12}), C.true_peak(file, {max = -1}) and more. Snapshots are compared
+with `reaper-sandbox audio snapshot`; -u accepts the changes."""
+
+
+SNAPSHOT_HELP = """compare a WAV with its snapshot: how far it drifted and where (-u writes it)
+
+examples:
+  reaper-sandbox audio snapshot mix.wav snapshots/mix.json        # compare (writes it the first time)
+  reaper-sandbox audio snapshot mix.wav snapshots/mix.json -u     # accept the new render
+  reaper-sandbox audio snapshot mix.wav snapshots/mix.json --tolerance 1
+
+A snapshot is a small JSON file to commit instead of the audio: overall loudness and peaks, a hash of the
+samples, and one line per second with its loudness, left/right balance and six band levels. A render that moved
+more than --tolerance anywhere fails (exit 1) and says where, e.g. "0:32-0:45 low (60-250 Hz) +3.1 dB".
+A missing snapshot is written and passes, except under CI (when $CI is set), where it fails."""
 
 
 def jobs_arg(value: str) -> int:
@@ -132,6 +150,8 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--trace-dir", default="test-results", metavar="DIR",
                    help="where each failed test's project, screenshot, log and rerun command go (default: test-results)")
     t.add_argument("--no-trace", action="store_true", help="do not save failure traces")
+    t.add_argument("--update-snapshots", "-u", action="store_true",
+                   help="write or accept every snapshot the tests compare against, instead of failing on a change")
     t.add_argument("--verbose", "-v", action="store_true", help="show every check and log line, not only failures")
     add_common(t)
     a = sub.add_parser("audio", help="test signals, offline renders through REAPER, analysis and null tests")
@@ -158,6 +178,17 @@ def build_parser() -> argparse.ArgumentParser:
     nl.add_argument("a")
     nl.add_argument("b")
     nl.add_argument("--threshold", type=float, default=-90.0, help="dBFS (default -90)")
+    sn = asub.add_parser("snapshot", help="compare a WAV with its snapshot: how far it drifted and where (-u writes it)",
+                         description=SNAPSHOT_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sn.add_argument("--json", nargs="?", const="-", default="", metavar="FILE",
+                    help="JSON is always printed on stdout; --json FILE.json also writes it to a file")
+    sn.add_argument("file", metavar="FILE.wav")
+    sn.add_argument("snapshot", metavar="SNAPSHOT.json")
+    sn.add_argument("--update", "-u", action="store_true", help="write the snapshot from FILE.wav (accept a change)")
+    sn.add_argument("--tolerance", type=float, default=0.5, metavar="DB",
+                    help="largest change allowed in any second's loudness, balance or band level (default 0.5 dB)")
+    sn.add_argument("--floor", type=float, default=-60.0, metavar="DB",
+                    help="ignore levels below this in both renders, as noise (default -60 dB)")
     rn = asub.add_parser("render", help="render audio through FX in a headless REAPER, then analyze it")
     src = rn.add_mutually_exclusive_group()
     src.add_argument("--input", default="", metavar="WAV", help="audio to process")
@@ -242,6 +273,9 @@ def audio_main(args) -> int:
         _emit_audio(args, "null", res)
         return cli_session.OK if res["passed"] else cli_session.CHECKS_FAILED
 
+    if args.audio_cmd == "snapshot":
+        return snapshot_main(args)
+
     # render: the analysis JSON goes to stdout, the run report to stderr
     tmp = Path(tempfile.mkdtemp(prefix="rs-audio-"))
     try:
@@ -288,6 +322,41 @@ def audio_main(args) -> int:
         return rc
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def snapshot_main(args) -> int:
+    from . import fingerprint
+
+    x, sr = _wav(args.file)
+    fp = fingerprint.fingerprint(x, sr)
+    snap = Path(args.snapshot)
+    res: dict = {"file": args.file, "snapshot": str(snap)}
+    old = None
+    if snap.exists():
+        try:
+            old = fingerprint.load(snap)
+        except (ValueError, OSError) as e:
+            raise cli_session.CliError(f"cannot read snapshot {snap}: {e}", cli_session.USAGE) from None
+    if old is None and not args.update and os.environ.get("CI"):
+        res.update(ok=False, status="missing", summary=f"no snapshot at {snap}")
+        _emit_audio(args, "compare", res)
+        cli_session.err(f"FAIL {args.file}: no snapshot at {snap}")
+        cli_session.err("  hint: under CI a missing snapshot fails; write it with --update and commit it")
+        return cli_session.CHECKS_FAILED
+    if old is None:
+        fingerprint.save(fp, snap)
+        res.update(ok=True, status="written", summary=f"wrote {snap}")
+    else:
+        res.update(fingerprint.compare(old, fp, args.tolerance, args.floor))
+        if args.update and res["status"] != "identical":
+            fingerprint.save(fp, snap)
+            res.update(ok=True, status="updated", summary=f"updated {snap} (was: {res['summary']})")
+    _emit_audio(args, "compare", res)
+    mark = "ok  " if res["ok"] else "FAIL"
+    cli_session.err(f"{mark} {args.file}: {res['summary']}")
+    if not res["ok"]:
+        cli_session.err("  hint: if the change is intended, accept it with --update")
+    return cli_session.OK if res["ok"] else cli_session.CHECKS_FAILED
 
 
 parse_env = cli_session.parse_env
@@ -541,6 +610,14 @@ def run_tests(args, installs: list[sandbox.Install], t0: float) -> int:
     workers = min(len(shards), max(1, args.jobs))
     lua = runners.suite_harness(suite_lua=sandbox.LUA_DIR / "suite.lua")
     env = parse_env(args.env)
+    trace_dir = Path(args.trace_dir).resolve()
+    for test in tests:  # each test starts with an empty results folder
+        shutil.rmtree(trace_dir / test.stem, ignore_errors=True)
+    env["REAPER_SANDBOX_RESULTS"] = str(trace_dir)
+    if args.update_snapshots:
+        env["REAPER_SANDBOX_UPDATE_SNAPSHOTS"] = "1"
+    if os.environ.get("CI"):  # under CI a missing snapshot fails instead of being written
+        env.setdefault("CI", os.environ["CI"])
     stop = threading.Event()
 
     def one(i_files):
@@ -614,6 +691,7 @@ def run_tests(args, installs: list[sandbox.Install], t0: float) -> int:
     if any(t["status"] in harness.FAILED for t in results):
         human.write("rerun the failures: reaper-sandbox test " + " ".join(args.paths) + " --lf\n")
     human.flush()
+    write_summary(harness.markdown(results, secs), None if args.no_trace else trace_dir)
 
     if args.json:
         import json
@@ -630,6 +708,20 @@ def run_tests(args, installs: list[sandbox.Install], t0: float) -> int:
         else:
             Path(args.json).write_text(text)
     return rc
+
+
+def write_summary(md: str, trace_dir: Path | None) -> None:
+    """test-results/summary.md (unless --no-trace), and the job summary when running on GitHub Actions."""
+    if trace_dir is not None:
+        trace_dir.mkdir(parents=True, exist_ok=True)
+        (trace_dir / "summary.md").write_text(md, encoding="utf-8")
+    step = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step:
+        try:
+            with open(step, "a", encoding="utf-8") as f:
+                f.write(md + "\n")
+        except OSError as e:
+            cli_session.err(f"warning: could not write the job summary: {e}")
 
 
 if __name__ == "__main__":
