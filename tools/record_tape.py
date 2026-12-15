@@ -1,7 +1,7 @@
 """Run shell commands one after another and save each command with its real output, for tools/demo_gif.py.
 
     python tools/record_tape.py --out tape.json "reaper-sandbox session start" "reaper-sandbox lua '1+1'"
-    python tools/record_tape.py --out tape.json --file tools/tapes/agent.txt   # one command per line
+    python tools/record_tape.py --out tape.json --file tools/tapes/render.txt  # one command per line
 
 Each command runs in bash from the current folder (or --cwd); stdout and stderr are kept together, in order. The tape
 stops at the first command that fails unless --keep-going is given, and the exit status is the first

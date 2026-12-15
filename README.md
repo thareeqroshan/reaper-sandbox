@@ -4,7 +4,7 @@
 
 Let an AI agent or a script open your REAPER projects, change them, render them and check them, with no screen and no clicking. It runs REAPER hidden in the background, so it works in an agent's cloud sandbox, in GitHub Actions or on a server.
 
-![An agent opens a project, reads it, adds a track, takes a screenshot and renders, on a cloud runner with no screen](docs/media/agent.gif)
+![A Lua script creates six tracks, writes MIDI parts and adjusts ReaEQ in a hidden REAPER, with no screen attached](docs/media/session.gif)
 
 ## Get started
 
@@ -40,13 +40,11 @@ reaper-sandbox session stop
 
 ### Give an AI agent a REAPER
 
-An agent runs the same commands you would, on your computer or in a cloud sandbox, and reads the results as text or JSON. The GIF at the top shows those commands on a cloud runner. [AGENTS.md](AGENTS.md) tells the agent everything it needs. There's also an optional [MCP server](docs/editor.md).
+An agent runs the same commands you would, on your computer or in a cloud sandbox, and reads the results as text or JSON. [AGENTS.md](AGENTS.md) tells the agent everything it needs. There's also an optional [MCP server](docs/editor.md).
 
 ### Script REAPER
 
-Run any ReaScript from the terminal or [Python](docs/python.md), on a session that stays open between commands. Here a Lua script builds and mixes a small session:
-
-![A Lua script creates six tracks, writes MIDI parts and adjusts ReaEQ in a hidden REAPER](docs/media/session.gif)
+Run any ReaScript from the terminal or [Python](docs/python.md), on a session that stays open between commands. The GIF at the top is a Lua script building and mixing a small session.
 
 ### Render
 
