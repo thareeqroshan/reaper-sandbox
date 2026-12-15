@@ -1,0 +1,7 @@
+# What an agent runs to work on a project in a cloud sandbox (recorded by demo-media.yml)
+reaper-sandbox session start agent --open examples/song/song.rpp
+reaper-sandbox state
+reaper-sandbox lua 'local S = ... S.new_track("Strings") return reaper.CountTracks(0)'
+reaper-sandbox render --out agent-mix/
+reaper-sandbox session screenshot agent.png
+reaper-sandbox session stop agent

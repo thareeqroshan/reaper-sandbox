@@ -1,0 +1,4 @@
+# Render a project, its stems, and measure the mix (recorded by demo-media.yml)
+reaper-sandbox render examples/song/song.rpp --out mix/
+reaper-sandbox render examples/song/song.rpp --stems --format flac --out stems/
+reaper-sandbox audio analyze mix/song.wav --waveform waveform.png
