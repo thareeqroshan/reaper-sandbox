@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import signal
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -38,6 +40,31 @@ def add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--fps", type=int, default=15, help="frames per second for --record")
     p.add_argument("--answers", default="", metavar="FILE",
                    help="dialog answers, one per line: <title substring><TAB><text or button:ok|cancel>")
+
+
+TEST_HELP = """run test files across parallel REAPER instances
+
+examples:
+  reaper-sandbox test tests/                  # every t_*.lua and test_*.lua in tests/
+  reaper-sandbox test tests/ -j auto -x       # one REAPER per core, stop at the first failure
+  reaper-sandbox test tests/ --lf             # only what failed last time
+  reaper-sandbox test tests/ --junit report.xml
+
+A test file returns function(S). Inside it: S.check(name, ok, detail) records a check, S.skip(reason) skips the
+test, S.xfail(reason) marks it as expected to fail. Each failed test leaves its project (.rpp), a screenshot,
+its log and the command to rerun it in test-results/<test>/."""
+
+
+def jobs_arg(value: str) -> int:
+    if value == "auto":
+        return os.cpu_count() or 1
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a number or 'auto', got {value!r}") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return n
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -75,11 +102,21 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("file")
     add_common(c)
 
-    t = sub.add_parser("test", help="run test files (each returns function(S)) across parallel REAPER instances")
+    t = sub.add_parser("test", help="run test files (each returns function(S)) across parallel REAPER instances",
+                       description=TEST_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     t.add_argument("paths", nargs="+", help="test files or folders (folders: every t_*.lua / test_*.lua)")
-    t.add_argument("--jobs", "-j", type=int, default=1, help="parallel REAPER instances")
+    t.add_argument("--jobs", "-j", type=jobs_arg, default=1, metavar="N|auto",
+                   help="parallel REAPER instances (auto: one per CPU core)")
     t.add_argument("--isolate", action="store_true", help="start fresh REAPER for each test file")
     t.add_argument("--filter", "-k", default="", help="only tests whose name contains this")
+    t.add_argument("--exitfirst", "-x", action="store_true", help="stop at the first failing test")
+    t.add_argument("--last-failed", "--lf", action="store_true",
+                   help="run only the tests that failed last time (all of them if none did)")
+    t.add_argument("--junit", default="", metavar="FILE.xml", help="also write a JUnit XML report for CI")
+    t.add_argument("--trace-dir", default="test-results", metavar="DIR",
+                   help="where each failed test's project, screenshot, log and rerun command go (default: test-results)")
+    t.add_argument("--no-trace", action="store_true", help="do not save failure traces")
+    t.add_argument("--verbose", "-v", action="store_true", help="show every check and log line, not only failures")
     add_common(t)
     a = sub.add_parser("audio", help="test signals, offline renders through REAPER, analysis and null tests")
     asub = a.add_subparsers(dest="audio_cmd", required=True)
@@ -464,18 +501,33 @@ def dispatch(args) -> int:
         lua = runners.script_harness(lib_path=lib, script_path=f.resolve())
         return finish([sandbox.run(config(args, lua, installs, "script", str(f), 120))])
 
-    # test suite
+    return run_tests(args, installs, t0)
+
+
+def run_tests(args, installs: list[sandbox.Install], t0: float) -> int:
+    from . import harness
+
     tests = collect_tests(args.paths, args.filter)
     if not tests:
         raise cli_session.CliError("no test files found", cli_session.USAGE,
                                    "test files are named t_*.lua or test_*.lua and return function(S)")
+    if args.last_failed:
+        last = harness.read_lastfailed()
+        chosen = [t for t in tests if str(t.resolve()) in last]
+        cli_session.err(f"--lf: {len(chosen)} test(s) failed last time" + ("" if chosen else "; running all"))
+        tests = chosen or tests
     shards = [[test] for test in tests] if args.isolate else shard(tests, args.jobs)
     workers = min(len(shards), max(1, args.jobs))
     lua = runners.suite_harness(suite_lua=sandbox.LUA_DIR / "suite.lua")
     env = parse_env(args.env)
+    stop = threading.Event()
 
     def one(i_files):
         i, files = i_files
+        resolved = [str(p.resolve()) for p in files]
+        if stop.is_set():  # -x and something already failed: these never run
+            return {"tag": f"shard-{i}", "status": "done", "result": {"checks": [], "log": [], "tests": []},
+                    "files": resolved}
         cfg = config(args, lua, installs, f"shard-{i}", ", ".join(p.stem for p in files), 60 + 60 * len(files))
         cfg.env = dict(env)
         # Multiple processes can request the same filename. Keep their artifacts separate.
@@ -483,8 +535,14 @@ def dispatch(args) -> int:
             if cfg.shots_dir:
                 cfg.shots_dir = cfg.shots_dir / cfg.tag
             cfg.record = [p.with_name(f"{p.stem}-{cfg.tag}{p.suffix}") for p in cfg.record]
-        cfg.env["REAPER_SANDBOX_TESTS"] = "\n".join(str(p.resolve()) for p in files)
-        return sandbox.run(cfg)
+        cfg.env["REAPER_SANDBOX_TESTS"] = "\n".join(resolved)
+        cfg.env["REAPER_SANDBOX_TRACE"] = "0" if args.no_trace else "1"
+        cfg.env["REAPER_SANDBOX_EXITFIRST"] = "1" if args.exitfirst else "0"
+        out = sandbox.run(cfg)
+        out["files"] = resolved
+        if args.exitfirst and any(t["status"] in harness.FAILED for t in harness.tests_of([out], True)):
+            stop.set()
+        return out
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         try:
@@ -492,8 +550,65 @@ def dispatch(args) -> int:
         except KeyboardInterrupt:
             sandbox.stop_all()  # the workers see REAPER gone and return, so the pool can close
             raise
-    cli_session.err(f"\n{len(tests)} test file(s) across {len(shards)} REAPER instance(s)")
-    return finish(outputs)
+    secs = time.monotonic() - t0
+    results = harness.tests_of(outputs, args.exitfirst)
+    traces = {} if args.no_trace else harness.save_traces(outputs, results, Path(args.trace_dir), "reaper-sandbox test")
+    harness.write_lastfailed(results)
+    if args.junit:
+        Path(args.junit).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.junit).write_text(harness.junit_xml(results, secs), encoding="utf-8")
+
+    statuses = [o["status"] for o in outputs]
+    if "timeout" in statuses:
+        rc = cli_session.TIMEOUT
+    elif any(st != "done" for st in statuses):
+        rc = cli_session.ENVIRONMENT
+    elif any(t["status"] in harness.FAILED for t in results):
+        rc = cli_session.CHECKS_FAILED
+    else:
+        rc = cli_session.OK
+
+    human = sys.stderr if args.json == "-" else sys.stdout
+    marks = {"passed": "PASS", "failed": "FAIL", "error": "ERROR", "skipped": "SKIP", "xfailed": "XFAIL",
+             "xpassed": "XPASS"}
+    for o in outputs:
+        if o["status"] != "done":
+            human.write(f"[{o['tag']}] {o['status']}\n")
+    for t in results:
+        why = f": {t['reason']}" if t["reason"] else ""
+        human.write(f"{marks.get(t['status'], t['status'].upper()):<5} {t['name']}{why}  ({t['seconds']:.2f} s)\n")
+        show_all = args.verbose or t["status"] in harness.FAILED
+        for c in t["checks"]:
+            if show_all and (args.verbose or not c.get("ok")):
+                det = f"  -- {c['detail']}" if c.get("detail") else ""
+                human.write(f"      {'PASS' if c.get('ok') else 'FAIL'} {c.get('name')}{det}\n")
+        if show_all:
+            for line in t["log"]:
+                human.write(f"      [log] {line}\n")
+        if t["name"] in traces:
+            human.write(f"      trace: {traces[t['name']]}/\n")
+    human.write(f"\n{harness.summary(results, secs)} ({len(shards)} REAPER instance{'s' if len(shards) != 1 else ''})\n")
+    if args.exitfirst and len(results) < len(tests):
+        human.write(f"stopped at the first failure (-x): {len(tests) - len(results)} test(s) not run\n")
+    if any(t["status"] in harness.FAILED for t in results):
+        human.write("rerun the failures: reaper-sandbox test " + " ".join(args.paths) + " --lf\n")
+    human.flush()
+
+    if args.json:
+        import json
+
+        c = harness.counts(results)
+        data = {"schema": f"reaper-sandbox/run/v{cli_session.JSON_SCHEMA}", "command": "test", "ok": rc == 0,
+                "exit_code": rc, "passed": sum(1 for o in outputs for ch in o["result"].get("checks", []) if ch.get("ok")),
+                "failed": sum(1 for o in outputs for ch in o["result"].get("checks", []) if not ch.get("ok")),
+                "tests": [{k: v for k, v in t.items()} for t in results], "summary": c,
+                "seconds": round(secs, 2), "runs": outputs}
+        text = json.dumps(data, indent=2)
+        if args.json == "-":
+            print(text)
+        else:
+            Path(args.json).write_text(text)
+    return rc
 
 
 if __name__ == "__main__":

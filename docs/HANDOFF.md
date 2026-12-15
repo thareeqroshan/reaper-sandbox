@@ -336,6 +336,14 @@ The pages in `docs/` were written against 0.1. These changes landed after them:
   (no value) passes your shell's value. Scripts that read e.g. `GITHUB_WORKSPACE` need `--env GITHUB_WORKSPACE`.
 - **0.2: clean stop and dialogs** (`docs/limits.md`, `docs/troubleshooting.md`): see "What REAPER sees, and how it
   stops" above. Missing media and missing plug-ins print `warning: dialog ... dismissed` lines instead of an 8 s wait.
+- **0.2: test runner** (`docs/tests.md`, `docs/cli.md` test options, `docs/diagnostics.md`): one line per test
+  file (`PASS`, `FAIL`, `ERROR`, `SKIP`, `XFAIL`, `XPASS`) with only the failing checks shown (`-v` shows all), and a
+  pytest-style summary (`4 tests: 1 passed, 1 failed, 1 skipped, 1 xfailed in 3.2 s`). New options: `-x`
+  (stop at the first failure), `--lf` (only what failed last time, remembered in `.reaper-sandbox/`), `-j auto`,
+  `--junit FILE.xml`, `--trace-dir DIR` / `--no-trace`, `-v`. In a test, `S.skip(reason)` and `S.xfail(reason)`.
+  Each failed test leaves `test-results/<test>/` with `project.rpp` (the project at the moment it failed),
+  `screen.png`, `log.txt` and `rerun.txt`. `--json` adds a `tests` list. Exit code 1 if a test failed; skipped,
+  xfailed and xpassed tests do not fail the run.
 - **0.2: one-shot exit codes and JSON** (`docs/output.md` table rows for `jsfx`/`reascript`/`script`/`test`/`audio
   render` and the "Exit codes for session, lua, state and render" heading; `docs/cli.md` shared `--json FILE` row;
   `docs/tests.md` example): the exit-code table now covers every command, `--json` alone prints JSON on stdout,
