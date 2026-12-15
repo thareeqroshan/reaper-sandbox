@@ -706,7 +706,8 @@ def run_tests(args, installs: list[sandbox.Install], t0: float) -> int:
     if any(t["status"] in harness.FAILED for t in results):
         human.write("rerun the failures: reaper-sandbox test " + " ".join(args.paths) + " --lf\n")
     human.flush()
-    write_summary(harness.markdown(results, secs), None if args.no_trace else trace_dir)
+    write_summary(harness.markdown(results, secs, "reaper-sandbox test " + " ".join(args.paths)),
+                  None if args.no_trace else trace_dir)
 
     if args.json:
         import json

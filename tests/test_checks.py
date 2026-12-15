@@ -134,12 +134,12 @@ class MarkdownTest(unittest.TestCase):
         self.assertIn("a \\| b", md)
         self.assertIn("<details><summary>All 2 test(s)", md)
 
-    def test_all_passed_is_open(self):
+    def test_all_passed_is_short(self):
         tests = [{"name": "t", "file": "t.lua", "status": "passed", "seconds": 0.1, "reason": "", "log": [],
                   "checks": [{"name": "t: x", "ok": True, "detail": ""}]}]
         md = harness.markdown(tests, 0.1)
         self.assertTrue(md.startswith("### ✅"))
-        self.assertIn("<details open>", md)
+        self.assertNotIn("| --- | --- | --- |\n| t |", md.split("<details>")[0])
 
 
 class PrCommentTest(unittest.TestCase):

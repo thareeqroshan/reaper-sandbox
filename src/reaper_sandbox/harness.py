@@ -207,6 +207,6 @@ def markdown(tests: list[dict], seconds: float, title: str = "reaper-sandbox tes
         for c in t["checks"]:
             name = str(c.get("name", "")).removeprefix(t["name"] + ": ")
             rows.append(f"| | {'✅' if c.get('ok') else '❌'} {_cell(name)} | {_cell(c.get('detail', ''))} |")
-    out += ["", f"<details{'' if bad else ' open'}><summary>All {len(tests)} test(s)</summary>", "",
+    out += ["", f"<details><summary>All {len(tests)} test(s)</summary>", "",
             "| Test | Check | Result |", "| --- | --- | --- |", *rows, "", "</details>", ""]
     return "\n".join(out)
