@@ -1,6 +1,6 @@
 # Automate REAPER from an editor
 
-Run the MCP server on Ubuntu x86_64 with Python 3.12. In this checkout, set up once.
+Use Windows x64 or Ubuntu x86_64. In a Windows checkout, run `py -m pip install . mcp==1.29.0` and `reaper-sandbox setup`. On Ubuntu:
 
 ```sh
 python3 -m venv .venv
@@ -9,11 +9,11 @@ python -m pip install . mcp==1.29.0
 reaper-sandbox setup --apt
 ```
 
-The last command uses sudo for system packages. The server itself never uses sudo.
+Only Ubuntu's `--apt` setup uses sudo for system packages. The server itself never uses sudo.
 It downloads the pinned REAPER build and extensions on first use if missing.
 [REAPER licensing](../README.md#licensing) applies.
 
-For Codex, register the server from the checkout.
+For Codex, register the server from the checkout. On Windows use `codex mcp add reaper-sandbox -- py -I -m reaper_sandbox.editor`. In Bash:
 
 ```sh
 codex mcp add reaper-sandbox -- "$PWD/.venv/bin/python" -I -m reaper_sandbox.editor

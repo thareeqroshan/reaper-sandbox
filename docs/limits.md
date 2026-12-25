@@ -8,8 +8,10 @@ This lists the local tools, REAPER installation, extensions and optional compone
 
 ## Supported workflows
 
-- **Platform.** Native runs require Linux x86_64 and Python 3.10+. Windows and macOS have no native runner in this release. [Docker](docker.md) uses Linux containers.
-- **Display.** REAPER still draws windows. Xvfb gives each instance a hidden display. Scripts that depend on manual interaction may stall.
+- **Platform.** Use Windows x64 or Linux x86_64 with 64-bit Python 3.10+. [Docker](docker.md) uses Linux containers.
+- **Display.** REAPER draws on a separate Windows desktop or a Linux Xvfb display. On Windows, `--show` opens the same private copy on your desktop. Scripts that need clicks may stall.
+- **Windows captures.** Screenshots and recordings include only that REAPER's windows. Graphics-card rendering can be black. In a hidden ReaImGui test the whole client area was black, even though the script was drawing. Use `state`, Lua or an audio check instead. FFmpeg is optional for recordings, contact sheets and theme comparisons.
+- **Codex on Windows.** The [MXC sandbox](https://developers.openai.com/codex/windows/#mxc-compatibility) ends background processes when a command exits. A live session may close after `session start`. Use a one-shot command or [one Python script](python.md) that starts, uses and stops REAPER.
 - **Effects.** Use JSFX and REAPER's built-in effects. The runner does not scan VST3, CLAP or LV2 folders. Do not rely on iLok or dongle-protected plugins in this environment. Verify the sound against a known mix.
 - **Audio.** Dummy Audio provides no live input. Insert files and render offline. Screen recording with `--record` is available on one-shot runs only. Use PNG screenshots for live sessions.
 - **Isolation.** Portable settings protect your normal REAPER configuration. Lua, plugins and extensions run with your account's permissions. Only run trusted code and projects. Files written outside temporary folders can survive cleanup.

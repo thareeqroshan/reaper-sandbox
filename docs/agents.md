@@ -2,12 +2,14 @@
 
 ```bash
 reaper-sandbox session start agent --no-use
-reaper-sandbox lua -s agent 'local S = ... S.new_track("Rain")'
+reaper-sandbox lua -s agent "local S = ... S.new_track('Rain')"
 reaper-sandbox state -s agent --json
 reaper-sandbox session stop agent
 ```
 
 An agent with a terminal can run the same commands as you. The state reply should show a track named Rain. This example discards the project after inspection. For a chat client without a terminal, [configure the local MCP server](editor.md). Its calls use separate temporary projects.
+
+On Windows, [Codex's MXC sandbox](https://developers.openai.com/codex/windows/#mxc-compatibility) stops child processes when the command exits. Use `render`, `test` or `script` for one job, or put the whole session in [one Python script](python.md).
 
 ## Agent skills
 
@@ -33,7 +35,7 @@ Add this section to your project's `AGENTS.md` or `CLAUDE.md`.
 ```markdown
 ## REAPER
 
-- Use the configured Linux environment. Check readiness with `reaper-sandbox doctor`.
+- Use `reaper-sandbox doctor` on Windows x64 or Linux x86_64. On Windows use only the private portable copy. Never open or stop the user's own REAPER.
 - If `reaper-sandbox setup` exits 3, follow its hint. Never download REAPER from a mirror. Ask for `www.reaper.fm` to be allowed instead.
 - Choose an unused session name with `reaper-sandbox session list`.
 - Start with `reaper-sandbox session start NAME --no-use`. Add `--open song.rpp` to edit a project.
@@ -63,7 +65,7 @@ Copy the file for your platform from [examples/agent-sandboxes](../examples/agen
 | Dev containers and Codespaces | [devcontainer.json](../examples/agent-sandboxes/devcontainer.json) and [reaper-setup.sh](../examples/agent-sandboxes/reaper-setup.sh) | `.devcontainer/` |
 | Any other sandbox | [reaper-setup.sh](../examples/agent-sandboxes/reaper-setup.sh) | Run it while the network is open, or allow the hosts above. |
 
-When a download is blocked, `setup` exits 3 and its hint names the hosts to allow. If the network can't be opened, download the official archive from www.reaper.fm on another machine and install it with `reaper-sandbox setup --from reaper786_linux_x86_64.tar.xz`. Setup refuses an archive whose SHA-256 differs from the pinned build.
+When a download is blocked, `setup` exits 3 and names the hosts to allow. You can also bring the official file from www.reaper.fm and run `reaper-sandbox setup --from FILE`. Use `reaper786_x64-install.exe` on Windows or `reaper786_linux_x86_64.tar.xz` on Linux. Setup checks the SHA-256.
 
 Agents should never fetch REAPER or its extensions from mirrors, package caches or other copies. REAPER's license does not allow redistribution, and an unofficial copy fails the checksum. Ask the person to allow the host instead.
 

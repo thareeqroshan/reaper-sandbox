@@ -10,7 +10,7 @@ Check the installed version, missing dependencies and running sessions in the sa
 
 ## Command not found
 
-Return to the folder where you created the virtual environment and run `. .venv/bin/activate`. If the command is still missing, run `python -m pip show reaper-sandbox` and follow the [installation steps](install.md). If a subcommand is missing, check `reaper-sandbox --help` against the [CLI reference](cli.md).
+On Windows try `py -m reaper_sandbox doctor`. On Linux reactivate your environment with `. .venv/bin/activate`. If the command is still missing, follow the [installation steps](install.md). If a subcommand is missing, check `reaper-sandbox --help` against the [CLI reference](cli.md).
 
 ## REAPER is not installed
 
@@ -35,6 +35,8 @@ In a running session this deliberately exits 5. Start with the first source line
 A live timeout stops waiting. The Lua code may still finish. **Check the project before repeating an edit.** If the session responds, inspect `reaper-sandbox state` and `reaper-sandbox session screenshot screen.png --window screen`. A blocked Lua loop can prevent screenshots too.
 
 For a slow operation, increase `lua --timeout` (normally 60 seconds) or `render --timeout` (600 seconds). For a stuck one-shot run, use `--keep` and inspect the log. Supply known prompt responses with `--answers`. For missing recordings or waveform PNGs, check FFmpeg.
+
+On Windows, `PrintWindow returned a blank image` can mean a plug-in draws with the graphics card. This happened with ReaImGui. Check the main window or inspect state with Lua. To watch a new private session, start it with `--show`.
 
 ## Would overwrite
 

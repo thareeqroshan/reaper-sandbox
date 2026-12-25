@@ -1,6 +1,20 @@
 # Install and start REAPER
 
-On Linux x86_64 with Python 3.10 or newer, open a terminal in a writable folder. The examples use Bash. Run each line in order.
+Use 64-bit Python 3.10 or newer. Open a terminal in a writable folder.
+
+## Windows x64
+
+Run in PowerShell or Command Prompt:
+
+```powershell
+py -m pip install reaper-sandbox
+reaper-sandbox setup
+reaper-sandbox doctor
+```
+
+Everything runs locally. Setup downloads a private portable REAPER. Leave your own REAPER open if you like. No WSL, X server or sound card is needed. If the command isn't on your PATH, use `py -m reaper_sandbox` in place of `reaper-sandbox`.
+
+## Linux x86_64
 
 ```bash
 python3 -m venv .venv
@@ -22,13 +36,13 @@ Use a fresh folder for the outputs. Start a session named `tour` and ask how man
 
 ```bash
 reaper-sandbox session start tour
-reaper-sandbox lua -s tour 'reaper.CountTracks(0)'
+reaper-sandbox lua -s tour "reaper.CountTracks(0)"
 ```
 
 The answer should be `0`. Now add a track and inspect the same project.
 
 ```bash
-reaper-sandbox lua -s tour 'local S = ... S.new_track("Drums")'
+reaper-sandbox lua -s tour "local S = ... S.new_track('Drums')"
 reaper-sandbox state -s tour
 ```
 
@@ -46,18 +60,17 @@ Save the window as a PNG and the project as an RPP. Check both files before stop
 ```bash
 reaper-sandbox session screenshot -s tour main.png
 reaper-sandbox session save -s tour my-song.rpp
-ls -l main.png my-song.rpp
 ```
 
 ```bash
 reaper-sandbox session stop tour
 ```
 
-The two files stay in your folder. Stopping discards unsaved work. Next, [render a project with audio](render.md) or [edit a copy with Lua](edit.md).
+The two files stay in your folder. Stopping discards unsaved work. To watch on Windows, add `--show` to `session start`. Next, [render a project with audio](render.md) or [edit a copy with Lua](edit.md).
 
 ## Run the repository examples
 
-The examples in the guides assume your terminal is at the repository root. To work from source, use Git and install the checkout in a virtual environment.
+The examples assume your terminal is at the repository root. On Windows, run `py -m pip install -e .` in the checkout, then `reaper-sandbox setup`. In Bash on Linux:
 
 ```bash
 git clone https://github.com/thareeqroshan/reaper-sandbox.git
@@ -79,7 +92,7 @@ With uv installed, run a trusted JSFX from its folder in one command.
 uvx --python 3.12 --from reaper-sandbox reaper-sandbox-quick --apt jsfx gain.jsfx --shot gain
 ```
 
-Look for `shots/gain.png`. The launcher checks the cache, fetches missing binaries and serializes setup across concurrent launches. Omit `--apt` if system tools are already installed. With no command it runs the installation check.
+Look for `shots/gain.png`. The launcher checks the cache, fetches missing binaries and serializes setup across concurrent launches. Omit `--apt` on Windows or if system tools are already installed. With no command it runs the installation check.
 
 ---
 
