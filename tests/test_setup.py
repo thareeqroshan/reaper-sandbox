@@ -1,4 +1,5 @@
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,12 @@ class ActionArgsTest(unittest.TestCase):
     """action.yml's `run` input must be split into arguments, never evaluated by a shell."""
 
     def run_args(self, value: str) -> list[str]:
+        if os.name == "nt":
+            # The action's Unix executable fixture cannot run on Windows. Check the same argv at execvp.
+            with mock.patch.dict(os.environ, RUN_ARGS=value), mock.patch("os.execvp") as execvp:
+                runpy.run_path(str(ROOT / "tools" / "run_args.py"))
+            execvp.assert_called_once()
+            return execvp.call_args.args[1][1:]
         bindir = Path(tempfile.mkdtemp())
         fake = bindir / "reaper-sandbox"
         fake.write_text("#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")

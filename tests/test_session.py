@@ -15,7 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from reaper_sandbox import backend, session as sess  # noqa: E402
+from reaper_sandbox import backend, sandbox, session as sess  # noqa: E402
 from reaper_sandbox.session import LuaError, Session, SessionError, SessionNotFound  # noqa: E402
 
 FAKE = ROOT / "tests" / "fake_reaper"
@@ -92,6 +92,30 @@ class WindowsSessionTest(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "private"):
                 backend._capture({"DISPLAY": "Default"}, os.getpid(), "root")
             open_desktop.assert_not_called()
+
+    def test_newest_ignores_foreign_windows_and_topmost_pins(self):
+        from contextlib import nullcontext
+
+        def enumerate_windows(desk, visit, data):
+            for h in (11, 12, 13, 14):
+                visit(h, data)
+            return True
+
+        titles = {13: "JS: Newest", 14: "VST: Older"}
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(backend, "_desktop", return_value=nullcontext(1)), \
+                mock.patch.object(backend._u, "EnumDesktopWindows", side_effect=enumerate_windows), \
+                mock.patch.object(backend._u, "IsWindowVisible", return_value=True), \
+                mock.patch.object(backend, "_owned", side_effect=lambda h, p: h != 11), \
+                mock.patch.object(backend, "_class", side_effect=lambda h: "RPTopmostButton" if h == 12 else "#32770"), \
+                mock.patch.object(backend, "_title", side_effect=titles.__getitem__), \
+                mock.patch.object(backend, "capture_window", return_value="ok") as capture:
+            out = Path(d)
+            (out / "shotreq_1.txt").write_text("test\n*\n")
+            env = {"DISPLAY": "test"}
+            with backend.windows(env, 42, out) as wins:
+                sandbox.handle_shots(env, 42, wins, out)
+            capture.assert_called_once_with(env, 42, 13, out / "test.png")
 
     def test_hung_capture_returns_without_a_late_write(self):
         import threading

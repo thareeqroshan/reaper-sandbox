@@ -76,8 +76,13 @@ class TestDialogs(unittest.TestCase):
 class TestHelpers(unittest.TestCase):
     def test_parse_install(self):
         i = sandbox.parse_install("Effects/My Plugin:Effects/tRoshan/My Plugin/")
-        self.assertEqual((str(i.src), i.dest), ("Effects/My Plugin", "Effects/tRoshan/My Plugin"))
+        self.assertEqual((i.src, i.dest), (Path("Effects") / "My Plugin", "Effects/tRoshan/My Plugin"))
         self.assertEqual(sandbox.parse_install("a.jsfx").dest, "")
+
+    def test_install_drive_colon_and_destination_are_distinct(self):
+        source = Path(r"D:\My plug-ins\guitar.jsfx")
+        self.assertEqual(sandbox.parse_install(str(source)), sandbox.Install(source, ""))
+        self.assertEqual(sandbox.parse_install(str(source) + r":Effects\My FX"), sandbox.Install(source, "Effects/My FX"))
 
     def test_default_dest(self):
         self.assertEqual(sandbox.default_dest(EX / "jsfx"), "Effects/jsfx")

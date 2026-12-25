@@ -154,7 +154,7 @@ class PrCommentTest(unittest.TestCase):
         spec.loader.exec_module(self.mod)
         self.d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.d)
-        (self.d / "summary.md").write_text("### ✅ reaper-sandbox test: 1 test: 1 passed in 1.0 s\n")
+        (self.d / "summary.md").write_text("### ✅ reaper-sandbox test: 1 test: 1 passed in 1.0 s\n", encoding="utf-8")
         self.calls, self.comments = [], []
 
         def api(method, url, token, body=None):
