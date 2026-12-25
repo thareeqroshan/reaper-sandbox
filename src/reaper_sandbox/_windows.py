@@ -21,6 +21,7 @@ import zlib
 from concurrent.futures import Future, TimeoutError as FutureTimeout
 from contextlib import ExitStack, contextmanager, redirect_stdout
 from ctypes import wintypes as W
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import dialogs
@@ -40,6 +41,7 @@ TOOLS = {}
 EXCLUDE = ("rearoute.dll", "rearoute32.dll", "reaperrewiredev.dll", "userplugins", "reaper-license.rk")
 QUIT_GRACE = 12.0
 _FX_CACHE = "reaper-vstplugins64.ini"
+CAPTION_FONTS = tuple(Path(os.environ["WINDIR"]) / "Fonts" / name for name in ("arialbd.ttf", "segoeui.ttf"))
 
 
 def supported() -> bool:
@@ -610,7 +612,12 @@ def _capture(env: dict, pid: int, wid: int | str):
             for hwnd in reversed(handles):
                 if not _owned(hwnd, pid) or not _title(hwnd):
                     continue
-                r, rgb = _pixels(hwnd, pid)
+                try:
+                    r, rgb = _pixels(hwnd, pid)
+                except OSError:
+                    if not _owned(hwnd, pid):  # a transient dialog closed during capture
+                        continue
+                    raise
                 x, y = max(0, r.left), max(0, r.top)
                 right, bottom = min(w, r.right), min(h, r.bottom)
                 if x < right and y < bottom:
@@ -630,20 +637,23 @@ def _png(rgb) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
-def capture_window(env: dict, pid: int, wid: int | str, out_png: Path) -> str:
-    # PrintWindow is synchronous. Only the worker changes desktops, and a late
-    # result can never write a file after the caller has timed out.
+def _worker(fn, *args) -> Future:
+    # PrintWindow is synchronous. Only the worker changes desktops; the caller can time out.
     result = Future()
 
     def capture():
         try:
-            result.set_result(_capture(env, pid, wid))
+            result.set_result(fn(*args))
         except BaseException as exc:
             result.set_exception(exc)
 
     threading.Thread(target=capture, daemon=True).start()
+    return result
+
+
+def capture_window(env: dict, pid: int, wid: int | str, out_png: Path) -> str:
     try:
-        rgb = result.result(timeout=_CAPTURE_TIMEOUT)
+        rgb = _worker(_capture, env, pid, wid).result(timeout=_CAPTURE_TIMEOUT)
         if not (rgb != rgb[0, 0]).any():
             return "PrintWindow returned a blank image; GPU-drawn windows such as ReaImGui may not be capturable"
         retry_io(out_png.write_bytes, _png(rgb))
@@ -652,3 +662,110 @@ def capture_window(env: dict, pid: int, wid: int | str, out_png: Path) -> str:
         return "PrintWindow timed out"
     except OSError as exc:
         return f"capture failed: {exc}"
+
+
+@dataclass
+class Recorder:
+    proc: subprocess.Popen
+    stop: threading.Event
+    done: Future
+
+
+def start_recording(env: dict, pid: int, size: tuple[int, int], fps: int, dest: Path) -> Recorder:
+    """Feed FFmpeg just our windows, never a desktop or screen grab."""
+    if fps <= 0:
+        raise ValueError("recording frame rate must be positive")
+    w, h = size
+    proc = subprocess.Popen(
+        ["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pixel_format", "rgb24", "-framerate", str(fps),
+         "-video_size", f"{w}x{h}", "-i", "-", "-c:v", "libx264", "-preset", "veryfast",
+         "-crf", "20", "-pix_fmt", "yuv420p", str(dest)],
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    )
+    stop = threading.Event()
+
+    def feed():
+        start = time.monotonic()
+        frame = 0
+        while not stop.is_set():
+            pixels = _capture(env, pid, "root").tobytes()
+            # Duplicate a slow frame rather than letting captions drift.
+            while frame <= (time.monotonic() - start) * fps and not stop.is_set():
+                proc.stdin.write(pixels)
+                frame += 1
+            stop.wait(start + frame / fps - time.monotonic())
+
+    return Recorder(proc, stop, _worker(feed))
+
+
+def stop_recording(recorder: Recorder) -> str:
+    recorder.stop.set()
+    proc = recorder.proc
+    try:
+        recorder.done.result(timeout=_CAPTURE_TIMEOUT)
+        _, err = proc.communicate(timeout=15)
+        if proc.returncode:
+            raise OSError(f"ffmpeg: {err.decode(errors='replace')[-300:]}")
+        return "ok"
+    except (FutureTimeout, subprocess.TimeoutExpired) as exc:
+        raise OSError("REAPER recording timed out") from exc
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def contact_sheet(pngs: list[Path], dest: Path, cols: int = 3, width: int = 490) -> str:
+    if not shutil.which("ffmpeg"):
+        raise OSError("install FFmpeg for --sheet on Windows")
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = ["ffmpeg", "-loglevel", "error", "-y"]
+        filters, layout = [], []
+        font = next((f.as_posix().replace(":", r"\:") for f in CAPTION_FONTS if f.exists()), None)
+        if not font:
+            raise OSError("no Windows caption font available")
+        h = width * 9 // 16
+        for i, image in enumerate(pngs):
+            cmd += ["-i", str(image.absolute())]
+            (Path(tmp) / f"{i}.txt").write_text(image.stem, encoding="utf-8")
+            filters.append(f"[{i}:v]scale={width}:{h}:force_original_aspect_ratio=decrease,"
+                           f"pad={width+12}:{h+32}:(ow-iw)/2:6:color=0x16181c,"
+                           f"drawtext=fontfile='{font}':textfile={i}.txt:expansion=none:fontsize=14:"
+                           f"fontcolor=white:x=(w-text_w)/2:y=h-20[v{i}]")
+            layout.append(f"{(i % cols) * (width+12)}_{(i // cols) * (h+32)}")
+        if len(pngs) > 1:
+            inputs = "".join(f"[v{i}]" for i in range(len(pngs)))
+            filters.append(f"{inputs}xstack=inputs={len(pngs)}:layout={'|'.join(layout)}:fill=0x16181c[sheet]")
+        cmd += ["-filter_complex", ";".join(filters), "-map", "[sheet]" if len(pngs) > 1 else "[v0]",
+                "-frames:v", "1", str(dest.absolute())]
+        res = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, errors="replace", timeout=60)
+        if res.returncode:
+            raise OSError(f"ffmpeg: {res.stderr.strip()[-300:]}")
+    return "ok"
+
+
+def compare_images(actual: Path, baseline: Path, diff: Path, limit: int) -> dict:
+    """Decode both PNGs with FFmpeg, including baselines from another platform."""
+    import numpy as np
+
+    def rgb(path):
+        result = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path.absolute()), "-frames:v", "1",
+                                 "-vcodec", "ppm", "-f", "image2pipe", "-"], capture_output=True, timeout=30)
+        if result.returncode:
+            raise OSError(result.stderr.decode(errors="replace").strip())
+        _, size, _, pixels = result.stdout.split(b"\n", 3)
+        w, h = map(int, size.split())
+        return np.frombuffer(pixels, dtype=np.uint8).reshape(h, w, 3)
+
+    try:
+        a, b = rgb(actual), rgb(baseline)
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        return {"passed": False, "error": f"FFmpeg could not read the images: {exc}"}
+    if a.shape != b.shape:
+        return {"passed": False, "error": "size mismatch"}
+    mask = (a != b).any(axis=2)
+    changed = int(mask.sum())
+    marked = a // 2
+    marked[mask] = [255, 0, 0]
+    diff.write_bytes(_png(marked))
+    return {"changed_pixels": changed, "passed": changed <= limit, "diff": str(diff)}

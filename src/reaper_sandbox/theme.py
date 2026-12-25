@@ -2,13 +2,14 @@
 import argparse
 import contextlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import shutil
 
-from . import cli, sandbox
+from . import backend, cli, sandbox
 
 VIEWS = ("arrange", "mixer", "fx")
 
@@ -22,6 +23,8 @@ def dimensions(path):
 def compare(actual, baseline, diff, limit):
     if not baseline.is_file():
         return {"passed": False, "error": "missing baseline"}
+    if os.name == "nt":
+        return backend.compare_images(actual, baseline, diff, limit)
     if dimensions(actual) != dimensions(baseline):
         return {"passed": False, "error": "size mismatch"}
     run = subprocess.run(

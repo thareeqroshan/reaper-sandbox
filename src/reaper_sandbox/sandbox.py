@@ -203,27 +203,6 @@ def copy_install(app: Path, inst: Install) -> list[str]:
     return written
 
 
-def start_recording(env: dict[str, str], screen: str, fps: int, dest: Path) -> subprocess.Popen:
-    """Record the whole virtual display with ffmpeg (x11grab) until stop_recording()."""
-    w, h = screen_size(screen)
-    return subprocess.Popen(
-        ["ffmpeg", "-loglevel", "error", "-y", "-f", "x11grab", "-draw_mouse", "0", "-framerate", str(fps),
-         "-video_size", f"{w}x{h}", "-i", env["DISPLAY"], "-c:v", "libx264", "-preset", "veryfast",
-         "-crf", "20", "-pix_fmt", "yuv420p", str(dest)],
-        env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-    )
-
-
-def stop_recording(proc: subprocess.Popen) -> str:
-    """Ask ffmpeg to finish the file ('q' on stdin), so the MP4 gets its index."""
-    try:
-        proc.communicate(b"q", timeout=15)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        return "ffmpeg did not stop in time"
-    return "ok" if proc.returncode == 0 else f"ffmpeg exited {proc.returncode}"
-
-
 def caption_filter(captions: list[tuple[float, float, str]], workdir: Path, font: str | None) -> str:
     """An ffmpeg drawtext chain that shows each caption between its start and end time (seconds)."""
     parts = []
@@ -231,7 +210,7 @@ def caption_filter(captions: list[tuple[float, float, str]], workdir: Path, font
         tf = workdir / f"caption_{i}.txt"
         tf.write_text(text, encoding="utf-8")
         opts = [
-            f"textfile='{tf}'", "fontsize=26", "fontcolor=white", "box=1", "boxcolor=black@0.72", "boxborderw=14",
+            f"textfile='{tf.name}'", "fontsize=26", "fontcolor=white", "box=1", "boxcolor=black@0.72", "boxborderw=14",
             "expansion=none", "x=(w-text_w)/2", "y=h-text_h-48", f"enable='between(t,{a:.2f},{b:.2f})'",
         ]
         if font:
@@ -240,13 +219,11 @@ def caption_filter(captions: list[tuple[float, float, str]], workdir: Path, font
     return ",".join(parts)
 
 
-CAPTION_FONTS = ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
-
-
 def finish_recording(raw: Path, dest: Path, captions: list[tuple[float, float, str]], fps: int, start: float = 0.0) -> str:
     """Burn captions in and write dest: .mp4 as is, .gif through a generated palette (small and sharp).
     `start` trims the recording's head (S.record_start()); caption times are shifted to match."""
-    font = next((f for f in CAPTION_FONTS if Path(f).exists()), None)
+    raw, dest = raw.absolute(), dest.absolute()
+    font = next((Path(f).as_posix().replace(":", r"\:") for f in backend.CAPTION_FONTS if Path(f).exists()), None)
     captions = [(max(0.0, a - start), b - start, t) for a, b, t in captions if b > start]
     trim = ["-ss", f"{start:.2f}"] if start > 0 else []
     vf = caption_filter(captions, raw.parent, font) if captions else ""
@@ -259,22 +236,10 @@ def finish_recording(raw: Path, dest: Path, captions: list[tuple[float, float, s
     else:
         cmd = ["ffmpeg", "-loglevel", "error", "-y", *trim, "-i", str(raw)] + (["-vf", vf] if vf else []) + [
             "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dest)]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    res = subprocess.run(cmd, cwd=raw.parent, capture_output=True, text=True, errors="replace", timeout=600)
     if res.returncode != 0:
         return f"ffmpeg failed: {res.stderr.strip()[-300:]}"
     return f"ok {dest.stat().st_size // 1024} KB"
-
-
-def contact_sheet(pngs: list[Path], dest: Path, cols: int = 3, width: int = 490) -> str:
-    """Tile screenshots into one labelled PNG: one image to review instead of many."""
-    if not pngs or shutil.which("montage") is None:
-        return "skipped"
-    res = subprocess.run(
-        ["montage", "-label", "%t", "-pointsize", "13", "-fill", "#dddddd", "-background", "#16181c",
-         "-geometry", f"{width}x+6+6", "-tile", f"{cols}x", *map(str, pngs), str(dest)],
-        capture_output=True, text=True, timeout=60,
-    )
-    return "ok" if res.returncode == 0 else f"failed: {res.stderr.strip()[:200]}"
 
 
 def handle_dialogs(env, reaper_pid, wins, out: Path, state: dict, log) -> None:
@@ -425,7 +390,7 @@ class Instance:
         self.display = ""
         self.reaper: backend.Process | None = None
         self.dialog_state = {"seen": {}, "done": set(), "used": set(), "logged": set()}
-        self.recorder: subprocess.Popen | None = None
+        self.recorder: backend.Recorder | None = None
         self.rec_t0: float | None = None
         self.captions: list[list] = []
         self.marks = {"start": 0.0}
@@ -501,10 +466,14 @@ class Instance:
         if self.recorder is not None:
             return True
         if shutil.which("ffmpeg") is None:
-            self.log("recording needs ffmpeg (apt install ffmpeg); not recording")
+            self.log("recording needs ffmpeg; not recording")
             return False
+        if self.reaper is None:
+            raise RuntimeError("start REAPER before recording")
         self.captions, self.marks = [], {"start": 0.0}
-        self.recorder, self.rec_t0 = start_recording(self.env, self.cfg.screen, self.cfg.record_fps, self.raw_video), time.monotonic()
+        self.recorder = backend.start_recording(self.env, self.reaper.pid, screen_size(self.cfg.screen),
+                                                self.cfg.record_fps, self.raw_video)
+        self.rec_t0 = time.monotonic()
         return True
 
     def stop_recording(self, dests: list[Path]) -> list[str]:
@@ -514,8 +483,8 @@ class Instance:
         handle_captions(self.out, self.rec_t0, self.captions, self.marks)
         time.sleep(0.5)  # a short tail so the last frame is on screen
         end = time.monotonic() - self.rec_t0
-        msg = stop_recording(self.recorder)
-        self.recorder = None
+        recorder, self.recorder = self.recorder, None
+        msg = backend.stop_recording(recorder)
         if self.captions and self.captions[-1][1] is None:
             self.captions[-1][1] = end
         self.log(f"recorded {end - self.marks['start']:.1f} s, {len(self.captions)} caption(s): {msg}")
@@ -542,7 +511,7 @@ class Instance:
         self.log(f"screenshots in {cfg.shots_dir}: {', '.join(p.name for p in pngs)}")
         if cfg.sheet_name:
             sheet = cfg.shots_dir / f"{cfg.sheet_name}.png"
-            self.log(f"contact sheet {sheet}: {contact_sheet([cfg.shots_dir / p.name for p in pngs], sheet)}")
+            self.log(f"contact sheet {sheet}: {backend.contact_sheet([cfg.shots_dir / p.name for p in pngs], sheet)}")
         return [cfg.shots_dir / p.name for p in pngs]
 
     def quit(self, grace: float = QUIT_GRACE) -> str:

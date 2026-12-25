@@ -26,6 +26,8 @@ TOOLS = {"Xvfb": "xvfb", "xdotool": "xdotool", "wmctrl": "wmctrl", "import": "im
 EXCLUDE = ()
 QUIT_GRACE = 3.0
 Process = subprocess.Popen
+Recorder = subprocess.Popen
+CAPTION_FONTS = ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
 
 
 def supported() -> bool:
@@ -235,3 +237,36 @@ def capture_window(env: dict, pid: int, wid: str, out_png: Path) -> str:
         return f"import failed: {res.stderr.strip()}"
     except (OSError, subprocess.SubprocessError) as exc:
         return f"error: {exc}"
+
+
+def start_recording(env: dict, pid: int, size: tuple[int, int], fps: int, dest: Path) -> Recorder:
+    """Record the whole virtual display with ffmpeg (x11grab) until stop_recording()."""
+    w, h = size
+    return subprocess.Popen(
+        ["ffmpeg", "-loglevel", "error", "-y", "-f", "x11grab", "-draw_mouse", "0", "-framerate", str(fps),
+         "-video_size", f"{w}x{h}", "-i", env["DISPLAY"], "-c:v", "libx264", "-preset", "veryfast",
+         "-crf", "20", "-pix_fmt", "yuv420p", str(dest)],
+        env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    )
+
+
+def stop_recording(proc: Recorder) -> str:
+    """Ask ffmpeg to finish the file ('q' on stdin), so the MP4 gets its index."""
+    try:
+        proc.communicate(b"q", timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        return "ffmpeg did not stop in time"
+    return "ok" if proc.returncode == 0 else f"ffmpeg exited {proc.returncode}"
+
+
+def contact_sheet(pngs: list[Path], dest: Path, cols: int = 3, width: int = 490) -> str:
+    if not pngs or shutil.which("montage") is None:
+        return "skipped"
+    res = subprocess.run(
+        ["montage", "-label", "%t", "-pointsize", "13", "-fill", "#dddddd", "-background", "#16181c",
+         "-geometry", f"{width}x+6+6", "-tile", f"{cols}x", *map(str, pngs), str(dest)],
+        capture_output=True, text=True, timeout=60,
+    )
+    return "ok" if res.returncode == 0 else f"failed: {res.stderr.strip()[:200]}"
