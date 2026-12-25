@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+import ctypes as C
+import os
+import re
+import secrets
+import shutil
 import subprocess
 import tempfile
+import time
+from contextlib import ExitStack, contextmanager
+from ctypes import wintypes as W
 from pathlib import Path
+
+from . import dialogs
 
 PLATFORM = "Windows x64"
 REAPER_PATH = Path("reaper_windows_x64") / "REAPER"
@@ -17,6 +27,27 @@ EXTENSIONS = {
     "ReaImGui": ("reaper_imgui-x64.dll", "800b216e0937bf5bb6b08ba2767b7b974a746b3fc3b54943b4d3011da0a68f2a"),
 }
 TOOLS = {}
+# External audio bridges have no role with Dummy Audio and can leave shared mappings open.
+EXCLUDE = ("rearoute.dll", "rearoute32.dll", "reaperrewiredev.dll")
+QUIT_GRACE = 12.0
+_FX_CACHE = "reaper-vstplugins64.ini"
+
+
+def retry_io(operation, *args):
+    """A scanner or a just-exited process can keep a file open for a moment."""
+    deadline = time.monotonic() + 1.5
+    while True:
+        try:
+            return operation(*args)
+        except OSError as exc:
+            if exc.winerror not in (5, 32, 33) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
+def remove_tree(root: Path) -> None:
+    if root.exists():
+        retry_io(shutil.rmtree, root)
 
 
 def install(archive: Path, cache: Path) -> None:
@@ -29,4 +60,406 @@ def install(archive: Path, cache: Path) -> None:
         subprocess.run(f'"{installer}" /S /PORTABLE /D={app}', executable=installer, check=True, timeout=180)
         if not (app / EXE).is_file():
             raise OSError("the portable REAPER installer did not create reaper.exe")
-        app.rename(dest)
+        retry_io(app.rename, dest)
+
+
+def plugins(folder: Path):
+    from .setup_env import sha256_file
+
+    for filename, sha in EXTENSIONS.values():
+        dll = folder / filename
+        if dll.is_file():
+            if sha256_file(dll) != sha:
+                raise OSError(f"checksum mismatch for {filename}; run `reaper-sandbox setup` again")
+            yield dll
+
+
+def settings(sample_rate: int, block_size: int, app: Path | None) -> list[str]:
+    # REAPER 7.86 adds the system VST3 paths on first launch unless vstfullstate is initialized.
+    empty = (app or Path(".")) / "NoPlugins"
+    cached = app is not None and (app / _FX_CACHE).is_file()
+    return [
+        f"vstpath={empty}", f"vstpath64={empty}", f"clap_path_win64={empty}", f"lv2path_win64={empty}",
+        "vstfullstate=49989", f"vst_scan={2 if cached else 0}", "disabledxscan=1", "audioclosestop=0",
+    ]
+
+
+def cache_fx(app: Path, base: Path) -> None:
+    """Reuse only the bundled FX index, never settings from a session or an installed REAPER."""
+    target = base / _FX_CACHE
+    if target.exists():
+        return
+    data = retry_io((app / _FX_CACHE).read_bytes)
+    bundled = {p.name.lower() for p in (base / "Plugins" / "FX").glob("*.dll")}
+    names = {line.split("=", 1)[0].lower() for line in data.decode("utf-8-sig").splitlines() if "=" in line}
+    if not {"reaeq.dll", "reasynth.dll"} <= names <= bundled:
+        raise OSError("unexpected plug-ins or missing stock effects in the private REAPER index")
+    with tempfile.TemporaryDirectory(dir=base.parent) as tmp:
+        staged = Path(tmp) / _FX_CACHE
+        staged.write_bytes(data)
+        retry_io(staged.replace, target)
+
+
+def reserved_name(name: str) -> bool:
+    reserved = os.path.isreserved(name) if hasattr(os.path, "isreserved") else Path(name).is_reserved()
+    return reserved or name.lower() == "current" or name.endswith(".")
+
+
+class _StartupInfo(C.Structure):
+    _fields_ = [
+        ("cb", W.DWORD), ("lpReserved", W.LPWSTR), ("lpDesktop", W.LPWSTR), ("lpTitle", W.LPWSTR),
+        ("geometry_and_flags", W.DWORD * 8), ("wShowWindow", W.WORD), ("cbReserved2", W.WORD),
+        ("lpReserved2", W.LPVOID), ("std_handles", W.HANDLE * 3),
+    ]
+
+
+class _ProcessInfo(C.Structure):
+    _fields_ = [("process", W.HANDLE), ("thread", W.HANDLE), ("pid", W.DWORD), ("tid", W.DWORD)]
+
+
+class _JobAccounting(C.Structure):
+    _fields_ = [("times", C.c_longlong * 4), ("page_faults", W.DWORD), ("total", W.DWORD),
+                ("active", W.DWORD), ("terminated", W.DWORD)]
+
+
+_k = C.WinDLL("kernel32", use_last_error=True)
+_u = C.WinDLL("user32", use_last_error=True)
+_enum = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+
+
+def _bind(fn, result, *args):
+    fn.restype, fn.argtypes = result, args
+
+
+_bind(_k.CreateProcessW, W.BOOL, W.LPCWSTR, W.LPWSTR, W.LPVOID, W.LPVOID, W.BOOL, W.DWORD,
+      W.LPVOID, W.LPCWSTR, C.POINTER(_StartupInfo), C.POINTER(_ProcessInfo))
+_bind(_k.GetCurrentProcess, W.HANDLE)
+_bind(_k.OpenProcess, W.HANDLE, W.DWORD, W.BOOL, W.DWORD)
+_bind(_k.GetProcessTimes, W.BOOL, W.HANDLE, *([C.POINTER(W.FILETIME)] * 4))
+_bind(_k.QueryFullProcessImageNameW, W.BOOL, W.HANDLE, W.DWORD, W.LPWSTR, W.LPDWORD)
+_bind(_k.GetExitCodeProcess, W.BOOL, W.HANDLE, W.LPDWORD)
+_bind(_k.ResumeThread, W.DWORD, W.HANDLE)
+_bind(_k.WaitForSingleObject, W.DWORD, W.HANDLE, W.DWORD)
+_bind(_k.TerminateProcess, W.BOOL, W.HANDLE, W.UINT)
+_bind(_k.CreateJobObjectW, W.HANDLE, W.LPVOID, W.LPCWSTR)
+_bind(_k.OpenJobObjectW, W.HANDLE, W.DWORD, W.BOOL, W.LPCWSTR)
+_bind(_k.AssignProcessToJobObject, W.BOOL, W.HANDLE, W.HANDLE)
+_bind(_k.IsProcessInJob, W.BOOL, W.HANDLE, W.HANDLE, C.POINTER(W.BOOL))
+_bind(_k.QueryInformationJobObject, W.BOOL, W.HANDLE, C.c_int, W.LPVOID, W.DWORD, W.LPDWORD)
+_bind(_k.TerminateJobObject, W.BOOL, W.HANDLE, W.UINT)
+_bind(_k.DuplicateHandle, W.BOOL, W.HANDLE, W.HANDLE, W.HANDLE, C.POINTER(W.HANDLE), W.DWORD, W.BOOL, W.DWORD)
+_bind(_k.CloseHandle, W.BOOL, W.HANDLE)
+_bind(_u.CreateDesktopW, W.HANDLE, W.LPCWSTR, W.LPCWSTR, W.LPVOID, W.DWORD, W.DWORD, W.LPVOID)
+_bind(_u.OpenDesktopW, W.HANDLE, W.LPCWSTR, W.DWORD, W.BOOL, W.DWORD)
+_bind(_u.CloseDesktop, W.BOOL, W.HANDLE)
+_bind(_u.EnumDesktopWindows, W.BOOL, W.HANDLE, _enum, W.LPARAM)
+_bind(_u.GetWindowThreadProcessId, W.DWORD, W.HWND, W.LPDWORD)
+_bind(_u.IsWindowVisible, W.BOOL, W.HWND)
+_bind(_u.GetWindowTextW, C.c_int, W.HWND, W.LPWSTR, C.c_int)
+_bind(_u.GetClassNameW, C.c_int, W.HWND, W.LPWSTR, C.c_int)
+_bind(_u.FindWindowExW, W.HWND, W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR)
+_bind(_u.GetDlgItem, W.HWND, W.HWND, C.c_int)
+_bind(_u.GetDlgCtrlID, C.c_int, W.HWND)
+_bind(_u.PostMessageW, W.BOOL, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+_bind(_u.SendMessageTimeoutW, W.LPARAM, W.HWND, W.UINT, W.WPARAM, W.LPARAM, W.UINT, W.UINT, C.POINTER(C.c_size_t))
+
+_GENERIC_ALL = 0x10000000
+_JOB_QUERY, _JOB_TERMINATE = 0x0004, 0x0008
+_WAIT_TIMEOUT, _FAILED = 258, 0xFFFFFFFF
+
+
+def _check(result):
+    if not result:
+        raise C.WinError(C.get_last_error())
+    return result
+
+
+def _created(process: int) -> str:
+    created, exited, kernel, user = (W.FILETIME() for _ in range(4))
+    _check(_k.GetProcessTimes(process, C.byref(created), C.byref(exited), C.byref(kernel), C.byref(user)))
+    return str((created.dwHighDateTime << 32) | created.dwLowDateTime)
+
+
+def _active(job: int) -> int:
+    info = _JobAccounting()
+    _check(_k.QueryInformationJobObject(job, 1, C.byref(info), C.sizeof(info), None))
+    return info.active
+
+
+def _stop_job(job: int) -> None:
+    if not _active(job):
+        return
+    _check(_k.TerminateJobObject(job, 1))
+    deadline = time.monotonic() + 3
+    while _active(job):
+        if time.monotonic() >= deadline:
+            raise OSError("REAPER's job did not stop")
+        time.sleep(0.025)
+
+
+def _exited(process: int, timeout: float | None) -> bool:
+    ms = 0xFFFFFFFF if timeout is None else max(0, int(timeout * 1000))
+    status = _k.WaitForSingleObject(process, ms)
+    if status == _FAILED:
+        raise C.WinError(C.get_last_error())
+    return status != _WAIT_TIMEOUT
+
+
+class Process:
+    """The handles held by the launcher, including the desktop until REAPER attaches."""
+
+    def __init__(self, info: _ProcessInfo, job: int, desktop: int):
+        self.pid, self.handle = info.pid, info.process
+        self.start = _created(self.handle)
+        self.job, self.desktop = job, desktop
+        self.returncode = None
+
+    def poll(self) -> int | None:
+        if self.returncode is None and _exited(self.handle, 0):
+            code = W.DWORD()
+            _check(_k.GetExitCodeProcess(self.handle, C.byref(code)))
+            self.returncode = code.value
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        if self.returncode is None:
+            if not _exited(self.handle, timeout):
+                raise subprocess.TimeoutExpired(EXE, timeout)
+            self.poll()
+        return self.returncode
+
+
+def _environment(app: Path, home: Path, env: dict) -> C.Array:
+    empty = app / "NoPlugins"
+    empty.mkdir(exist_ok=True)
+    values = {key.upper(): value for key, value in env.items()}
+    for key in ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT"):
+        if key in os.environ:
+            values[key] = os.environ[key]
+    for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
+        values[key] = str(home)
+    for key in ("COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432",
+                "VST_PATH", "VST3_PATH", "CLAP_PATH", "LV2_PATH"):
+        values[key] = str(empty)
+    if any("\0" in k or "=" in k or "\0" in v for k, v in values.items()):
+        raise ValueError("invalid Windows environment variable")
+    return C.create_unicode_buffer("".join(f"{k}={v}\0" for k, v in sorted(values.items())))
+
+
+def launch(app: Path, out: Path, home: Path, env: dict, screen: str, detach: bool,
+           procs: list[Process]) -> tuple[Process, str]:
+    display = "reaper-sandbox-" + secrets.token_hex(16)
+    exe = str(app / EXE)
+    args = [exe, "-newinst", "-cfgfile", str(app / "reaper.ini"), "-nosplash", "-ignoreerrors", "-new"]
+    cmd = C.create_unicode_buffer(subprocess.list2cmdline(args))
+    si = _StartupInfo(cb=C.sizeof(_StartupInfo), lpDesktop=display)
+    pi = _ProcessInfo()
+    block = _environment(app, home, env)
+    (out / "reaper.log").touch()
+    with ExitStack() as cleanup:
+        desktop = _check(_u.CreateDesktopW(display, None, None, 0, _GENERIC_ALL, None))
+        cleanup.callback(_u.CloseDesktop, desktop)
+        C.set_last_error(0)
+        job = _check(_k.CreateJobObjectW(None, "Local\\" + display))
+        cleanup.callback(_k.CloseHandle, job)
+        if C.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            raise OSError("REAPER job name already in use")
+        flags = 0x00000004 | 0x00000400 | subprocess.CREATE_NEW_PROCESS_GROUP  # suspended, Unicode environment
+        _check(_k.CreateProcessW(exe, cmd, None, None, False, flags, block, str(app), C.byref(si), C.byref(pi)))
+        cleanup.callback(_k.CloseHandle, pi.process)
+        try:
+            _check(_k.AssignProcessToJobObject(job, pi.process))
+            # Keep the job name open across CLI exits, without a daemon or kill-on-close.
+            remote = W.HANDLE()
+            _check(_k.DuplicateHandle(_k.GetCurrentProcess(), job, pi.process, C.byref(remote), _JOB_QUERY, False, 0))
+            proc = Process(pi, job, desktop)
+            if _k.ResumeThread(pi.thread) == _FAILED:
+                raise C.WinError(C.get_last_error())
+        except BaseException:
+            _k.TerminateProcess(pi.process, 1)  # the handle we just created, never a PID lookup
+            _k.WaitForSingleObject(pi.process, 3000)
+            raise
+        finally:
+            _k.CloseHandle(pi.thread)
+        procs.append(proc)
+        cleanup.pop_all()
+    env["DISPLAY"] = display
+    return proc, display
+
+
+def process_info(procs: list[Process]) -> dict:
+    proc = procs[0]
+    return {"pids": {"reaper": proc.pid}, "starts": {"reaper": proc.start}}
+
+
+def _matches(record: dict, job: int, process: int) -> bool:
+    if _exited(process, 0) or _created(process) != record["starts"]["reaper"]:
+        return False
+    member = W.BOOL()
+    _check(_k.IsProcessInJob(process, job, C.byref(member)))
+    if not member:
+        return False
+    path = C.create_unicode_buffer(32768)
+    size = W.DWORD(len(path))
+    if not _k.QueryFullProcessImageNameW(process, 0, path, C.byref(size)):
+        error = C.get_last_error()
+        if _exited(process, 0.1):
+            return False
+        raise C.WinError(error)
+    return Path(path.value) == Path(record["app"]) / EXE
+
+
+@contextmanager
+def _session_handles(record: dict, stop: bool = False):
+    display = record["display"]
+    if not re.fullmatch("reaper-sandbox-[0-9a-f]{32}", display):
+        yield None
+        return
+    job = _k.OpenJobObjectW(_JOB_QUERY | (_JOB_TERMINATE if stop else 0), False, "Local\\" + display)
+    if not job:
+        if C.get_last_error() != 2:  # ERROR_FILE_NOT_FOUND
+            raise C.WinError(C.get_last_error())
+        yield None
+        return
+    with ExitStack() as cleanup:
+        cleanup.callback(_k.CloseHandle, job)
+        # SYNCHRONIZE and PROCESS_QUERY_LIMITED_INFORMATION only. Never terminate by PID.
+        process = _k.OpenProcess(0x100000 | 0x1000, False, record["pids"]["reaper"])
+        if process:
+            cleanup.callback(_k.CloseHandle, process)
+        elif C.get_last_error() != 87:  # ERROR_INVALID_PARAMETER: process is gone
+            raise C.WinError(C.get_last_error())
+        if process and _matches(record, job, process):
+            yield job, process
+        elif stop and _active(job):
+            raise OSError("refusing to stop a session whose REAPER process identity changed")
+        else:
+            yield None
+
+
+def alive(record: dict) -> bool:
+    with _session_handles(record) as handles:
+        return handles is not None
+
+
+def stop_session(record: dict, request_quit) -> None:
+    # Hold the verified job across graceful quit so we can also reap surviving children.
+    with _session_handles(record, stop=True) as handles:
+        if handles:
+            job, process = handles
+            try:
+                request_quit(lambda timeout: _exited(process, timeout))
+            finally:
+                _stop_job(job)
+
+
+def terminate(proc: Process) -> str:
+    _stop_job(proc.job)
+    proc.wait(timeout=3)
+    return "terminated"
+
+
+def kill(procs: list[Process]) -> None:
+    for proc in procs:
+        _stop_job(proc.job)
+
+
+def close(procs: list[Process]) -> None:
+    for proc in procs:
+        try:
+            terminate(proc)
+        finally:
+            _k.CloseHandle(proc.handle)
+            _k.CloseHandle(proc.job)
+            _u.CloseDesktop(proc.desktop)
+    procs.clear()
+
+
+def _owned(hwnd: int, pid: int) -> bool:
+    owner = W.DWORD()
+    _u.GetWindowThreadProcessId(hwnd, C.byref(owner))
+    return owner.value == pid
+
+
+def _title(hwnd: int) -> str:
+    text = C.create_unicode_buffer(1024)
+    _u.GetWindowTextW(hwnd, text, len(text))
+    return text.value
+
+
+def _class(hwnd: int) -> str:
+    name = C.create_unicode_buffer(128)
+    _u.GetClassNameW(hwnd, name, len(name))
+    return name.value
+
+
+def _message(hwnd: int, msg: int, text: C.Array) -> None:
+    result = C.c_size_t()
+    # Bound cross-process WM_GETTEXT/WM_SETTEXT; a stalled plug-in must not hang the CLI.
+    _check(_u.SendMessageTimeoutW(hwnd, msg, len(text) if msg == 13 else 0, C.addressof(text),
+                                  2, 250, C.byref(result)))
+
+
+def _control_text(hwnd: int) -> str:
+    text = C.create_unicode_buffer(1024)
+    _message(hwnd, 13, text)
+    return text.value
+
+
+def list_windows(env: dict, pid: int) -> list[tuple[int, int, str]]:
+    handles = []
+
+    @_enum
+    def visit(hwnd, _):
+        if _owned(hwnd, pid) and _u.IsWindowVisible(hwnd):
+            handles.append(hwnd)
+        return True
+
+    desk = _check(_u.OpenDesktopW(env["DISPLAY"], 0, False, _GENERIC_ALL))
+    try:
+        # A new desktop with no windows returns FALSE without setting an error.
+        C.set_last_error(0)
+        if not _u.EnumDesktopWindows(desk, visit, 0) and C.get_last_error():
+            raise C.WinError(C.get_last_error())
+    finally:
+        _u.CloseDesktop(desk)
+    wins = []
+    for hwnd in handles:
+        if not _owned(hwnd, pid):
+            continue
+        title = _title(hwnd)
+        if title == "REAPER" and _class(hwnd) == "#32770" and _u.GetDlgItem(hwnd, 7):
+            label = _u.FindWindowExW(hwnd, None, "Static", None)
+            if label and _control_text(label).startswith("You have not yet selected an audio device"):
+                title = "You have not yet selected an audio device."
+        if title:
+            wins.append((hwnd, pid, title))
+    return wins
+
+
+def press(env: dict, pid: int, wid: int, key: str) -> None:
+    if not _owned(wid, pid) or _class(wid) != "#32770":
+        return
+    if key == "Close":
+        _check(_u.PostMessageW(wid, 0x0010, 0, 0))
+        return
+    if dialogs.is_evaluation(_title(wid)):
+        button = None
+        while button := _u.FindWindowExW(wid, button, "Button", None):
+            if "still evaluating" in _control_text(button).replace("&", "").lower():
+                _check(_u.PostMessageW(wid, 0x0111, _u.GetDlgCtrlID(button), button))
+                return
+        return
+    ids = {"No": (7,), "Return": (1, 6), "Escape": (2, 7)}
+    for ident in ids[key]:
+        button = _u.GetDlgItem(wid, ident)
+        if button:
+            _check(_u.PostMessageW(wid, 0x0111, ident, button))  # WM_COMMAND
+            return
+    _check(_u.PostMessageW(wid, 0x0010, 0, 0))  # WM_CLOSE
+
+
+def type_text(env: dict, pid: int, wid: int, text: str) -> None:
+    if _owned(wid, pid):
+        edit = _check(_u.FindWindowExW(wid, None, "Edit", None))
+        _message(edit, 12, C.create_unicode_buffer(text))
