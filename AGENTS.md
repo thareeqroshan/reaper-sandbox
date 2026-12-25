@@ -4,11 +4,23 @@ Notes for AI agents that use reaper-sandbox, or work on this repository.
 
 ## What this is
 
-reaper-sandbox runs REAPER headless on Linux, on a hidden display with Dummy Audio. You drive it with the `reaper-sandbox` command or the Python library, run any ReaScript (Lua) in it, and read the results as text or JSON. It works in a cloud sandbox with no screen.
+reaper-sandbox runs a private REAPER with Dummy Audio on a hidden Windows desktop or Linux display. Use the same `reaper-sandbox` commands or Python library to run Lua, edit projects and render audio on either system.
 
 ## Install
 
-Linux x86_64, Python 3.10+.
+Windows x64 or Linux x86_64, 64-bit Python 3.10+.
+
+Windows (PowerShell or cmd):
+
+```powershell
+py -m pip install reaper-sandbox
+reaper-sandbox setup
+reaper-sandbox doctor
+```
+
+Use only the portable copy from `setup`. Never look for, change or stop the user's own REAPER, settings or plug-ins. Keep it hidden unless the user asks to watch (`--show`).
+
+Ubuntu:
 
 ```bash
 pip install reaper-sandbox
@@ -40,7 +52,7 @@ REAPER and the extensions are cached in `~/.cache/reaper-sandbox` (or `$REAPER_S
 
 ```bash
 reaper-sandbox session start NAME --no-use [--open song.rpp]   # start a REAPER that stays open
-reaper-sandbox lua -s NAME 'reaper.CountTracks(0)'             # run Lua; a bare expression is returned
+reaper-sandbox lua -s NAME "reaper.CountTracks(0)"             # run Lua; a bare expression is returned
 reaper-sandbox lua -s NAME --file edit.lua                      # run a Lua file
 reaper-sandbox state -s NAME                                    # tracks, FX, tempo, items
 reaper-sandbox session screenshot -s NAME shot.png              # see the window
@@ -49,10 +61,14 @@ reaper-sandbox session stop NAME                                # close it
 
 reaper-sandbox render song.rpp --out mix/                       # one-shot render (also --stems, --regions)
 reaper-sandbox test tests/ -j auto                              # run Lua test files (t_*.lua)
+reaper-sandbox jsfx gain.jsfx --shot gain                      # check a JSFX and capture its window
+reaper-sandbox reascript edit.lua                             # run a Lua ReaScript
 reaper-sandbox audio analyze mix/song.wav                       # loudness, peaks, clipping as JSON
 ```
 
 - Pick a session name nobody else uses (`reaper-sandbox session list`), pass `-s NAME` every time, and stop only the sessions you started.
+- In PowerShell or cmd, quote paths with spaces. For longer Lua use `--file`. On Windows a GPU-drawn window such as ReaImGui can capture as black; inspect the result.
+- Codex's [Windows MXC sandbox](https://developers.openai.com/codex/windows/#mxc-compatibility) stops child processes when a command ends. Use one-shot commands or run the whole session in a single Python process there.
 - Lua run through `lua` gets the helper library as `...` (`local S = ...`). The full ReaScript API is available as `reaper`.
 - Every command has `--help`. Use `reaper-sandbox completion bash|zsh|fish` for shell completion.
 
@@ -80,7 +96,7 @@ Check the exit code before parsing stdout. After a timeout, look at `state` befo
 
 ## Working on this repository
 
-- Unit tests: `pip install -e .`, install `lua5.4` and the system packages above, then `python -m unittest discover -s tests`. They use a fake REAPER (`tests/fake_reaper`), so they run without REAPER. The `real-reaper` CI job runs the same checks against real REAPER.
+- Unit tests: `python -m pip install -e .`, then `python -m unittest discover -s tests`. On Linux, install `lua5.4` and the system packages above for `tests/fake_reaper`. CI also runs real REAPER on Linux and Windows. Test `--show` only on an isolated hosted Windows runner.
 - Keep the `--json` schemas and exit codes stable: agents and CI depend on them.
 - `docs/media/` is recorded on real REAPER by the manual `demo-media` workflow. Never hand-edit or fake those files.
 - Never commit REAPER binaries or a `reaper-license.rk`.

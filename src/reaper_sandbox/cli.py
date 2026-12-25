@@ -24,7 +24,7 @@ def add_common(p: argparse.ArgumentParser) -> None:
                    help="environment variable for REAPER (repeatable); KEY alone passes this shell's value. "
                         "REAPER sees nothing else from your environment besides PATH, locale, TZ, TMPDIR and user")
     p.add_argument("--shots-dir", default="shots", help="where screenshots go (default: ./shots)")
-    p.add_argument("--sheet", default="", metavar="NAME", help="also tile all screenshots into NAME.png")
+    p.add_argument("--sheet", default="", metavar="NAME", help="tile all screenshots into NAME.png (FFmpeg on Windows)")
     p.add_argument("--timeout", type=float, default=0, help="seconds before a run is stopped")
     p.add_argument("--srate", type=int, default=44100)
     p.add_argument("--block-size", type=int, default=1024)

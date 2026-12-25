@@ -76,7 +76,7 @@ def show_arg(p: argparse.ArgumentParser) -> None:
 def add_parsers(sub) -> None:
     s = _parser(sub, "session", "start, list and stop REAPER sessions that stay open between commands", """
         reaper-sandbox session start --open song.rpp   # start REAPER; it becomes the current session
-        reaper-sandbox lua 'reaper.CountTracks(0)'      # later commands use the current session
+        reaper-sandbox lua "reaper.CountTracks(0)"      # later commands use the current session
         reaper-sandbox session save mixed.rpp
         reaper-sandbox session stop
     """)
@@ -146,11 +146,11 @@ def add_parsers(sub) -> None:
     _session_arg(sh)
 
     lu = _parser(sub, "lua", "run Lua (the full ReaScript API) in a session and print the result", """
-        reaper-sandbox lua 'reaper.CountTracks(0)'
-        reaper-sandbox lua 'reaper.InsertTrackAtIndex(0, true)'
+        reaper-sandbox lua "reaper.CountTracks(0)"
+        reaper-sandbox lua "reaper.InsertTrackAtIndex(0, true)"
         reaper-sandbox lua --file add_reverb.lua
         echo 'return reaper.GetAppVersion()' | reaper-sandbox lua -
-        reaper-sandbox lua --json 'return {tempo = reaper.Master_GetTempo()}'
+        reaper-sandbox lua --json "return {tempo = reaper.Master_GetTempo()}"
 
         The code gets the helper library S as `...` (S.check, S.log, S.new_track...).
         Return a value to print it; return function(S) ... end to use S.sleep or S.wait.
@@ -295,7 +295,7 @@ def cmd_start(a) -> int:
         print(s.name)
         err(f"Session '{s.name}' is running REAPER {s.version} ({secs:.1f} s)"
             + ("" if a.no_use else " and is now the current session") + ".")
-        err("Next: reaper-sandbox lua 'reaper.CountTracks(0)'   |   reaper-sandbox session stop")
+        err(f'Next: reaper-sandbox lua -s {s.name} "reaper.CountTracks(0)"   |   reaper-sandbox session stop {s.name}')
     return OK
 
 
@@ -392,7 +392,7 @@ def cmd_lua(a) -> int:
     elif a.code:
         code = a.code
     else:
-        raise CliError("no Lua to run", USAGE, "try: reaper-sandbox lua 'reaper.CountTracks(0)'")
+        raise CliError("no Lua to run", USAGE, 'try: reaper-sandbox lua "reaper.CountTracks(0)"')
     s = _attach(a.session)
     reply = s.lua(code, timeout=a.timeout)
     checks = reply.get("checks") or []

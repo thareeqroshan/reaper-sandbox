@@ -7,6 +7,9 @@ description: Render REAPER projects headless with reaper-sandbox (mix, stems, re
 
 If `reaper-sandbox doctor` fails, use the reaper-setup skill first.
 
+Windows uses a private portable REAPER on this PC, not the user's plug-ins. Check for missing FX and
+media before trusting a mix. Quote paths with spaces, for example `reaper-sandbox render "My song.rpp" --out mix`.
+
 Rules:
 - Write renders to a new folder. Never pass `--force` unless the person asked to replace files.
 - Read numbers from the JSON output; don't estimate loudness or peaks from a description.
@@ -22,14 +25,14 @@ reaper-sandbox render song.rpp --stems --srate 48000 --tail 2000 --pattern '$pro
 reaper-sandbox render -s work --out preview/                      # the open project of a live session, unsaved edits included
 ```
 
-- Formats: `wav`, `flac`, `mp3`, `ogg`. Patterns use REAPER's wildcards (`$project`, `$track`, `$region`...),
-  in single quotes.
+- Formats: `wav`, `flac`, `mp3`, `ogg`. Quote wildcards like `'$project-$track'` in PowerShell or Bash.
+  In cmd use `"$project-$track"`.
 - Exit 2 if a target file exists: choose a new folder or pass `--force` if replacing is intended.
 - `--json` prints the rendered files. The project's media must be on this machine. JSFX and REAPER's built-in
   effects work; VST3, CLAP and LV2 folders are not scanned, so such FX load offline. Check before trusting a
   render (reaper-checks: `fx_online`, `media_online`).
 
-A folder of projects: loop in the shell, one `render` per project (each opens its own temporary REAPER):
+A folder of projects in Bash: run one `render` per project (each opens its own temporary REAPER):
 `for p in projects/*.rpp; do reaper-sandbox render "$p" --stems --out "stems/$(basename "$p" .rpp)/" || break; done`.
 
 Anything the flags don't cover (selected items, time selection, a specific bus, custom render settings):

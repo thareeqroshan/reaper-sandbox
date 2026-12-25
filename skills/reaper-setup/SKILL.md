@@ -1,17 +1,17 @@
 ---
 name: reaper-setup
-description: Install and check a headless REAPER with reaper-sandbox on Linux, including in cloud agent sandboxes behind a firewall. Use when reaper-sandbox or REAPER is missing, `doctor` reports MISSING, `setup` fails, or a download of www.reaper.fm is blocked.
+description: Install and check a private REAPER on Windows x64 or Linux x86_64. Use when reaper-sandbox or REAPER is missing, `doctor` reports MISSING, `setup` fails, or a firewall blocks www.reaper.fm.
 ---
 
 # Get REAPER running
 
-reaper-sandbox runs REAPER on Linux x86_64 with a hidden display (Xvfb). Everything else in these skills
-needs this to work first.
+Use 64-bit Python 3.10+ on Windows x64 or Linux x86_64. On Windows, run locally in PowerShell or cmd.
+Use only the private portable copy. Never look for the user's REAPER, settings or plug-ins.
 
 ## Check what is there
 
 ```bash
-reaper-sandbox --version || python3 -m pip install reaper-sandbox
+reaper-sandbox --version
 reaper-sandbox doctor            # exit 0 = ready, exit 3 = something required is missing
 ```
 
@@ -20,16 +20,26 @@ js_ReaScriptAPI, ReaImGui, a license file, ffmpeg (only for `--record`).
 
 ## Install
 
+On Windows:
+
+```powershell
+py -m pip install reaper-sandbox
+reaper-sandbox setup
+reaper-sandbox doctor
+```
+
+On Ubuntu (omit `--apt` if the system packages are already installed):
+
 ```bash
-reaper-sandbox setup --apt       # system packages with sudo apt-get, then REAPER and extensions
-reaper-sandbox setup             # if system packages are already there (it prints the apt command otherwise)
+python3 -m pip install reaper-sandbox
+reaper-sandbox setup --apt
 reaper-sandbox doctor
 ```
 
 Setup downloads a pinned REAPER build and extensions and checks their SHA-256. The cache is
 `$REAPER_SANDBOX_HOME` (default `~/.cache/reaper-sandbox`). Use the same value in every later shell.
 
-Native runs need Linux x86_64 and Python 3.10+. On macOS, Windows or ARM, use the Linux container
+On macOS or ARM, use the Linux container
 `ghcr.io/thareeqroshan/reaper-sandbox` (amd64; it downloads REAPER at first use into a cache volume).
 
 ## When a download is blocked (firewall, agent sandbox)
@@ -41,8 +51,8 @@ Native runs need Linux x86_64 and Python 3.10+. On macOS, Windows or ARM, use th
 2. Point them to the setup files for their platform, which run before the firewall starts:
    https://github.com/thareeqroshan/reaper-sandbox/tree/main/examples/agent-sandboxes
    (Copilot `copilot-setup-steps.yml`, Codex and Claude Code setup script, devcontainer).
-3. If they have the official archive from www.reaper.fm, install it with
-   `reaper-sandbox setup --from reaper786_linux_x86_64.tar.xz`. It must match the pinned checksum.
+3. For an official file from www.reaper.fm, use `reaper-sandbox setup --from FILE`. Use
+   `reaper786_x64-install.exe` on Windows or `reaper786_linux_x86_64.tar.xz` on Linux. The checksum must match.
 
 **Never** download REAPER or its extensions from a mirror, package cache, Docker layer, Git repository or any
 other unofficial copy, even if one looks trustworthy. REAPER's license does not allow sharing copies, and an

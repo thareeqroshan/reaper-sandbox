@@ -2,7 +2,7 @@
 
 **Headless [REAPER](https://www.reaper.fm/) for AI agents, scripts and CI, on your machine or in the cloud.**
 
-Let an AI agent or a script open your REAPER projects, change them, render them and check them, with no screen and no clicking. It runs REAPER hidden in the background, so it works in an agent's cloud sandbox, in GitHub Actions or on a server.
+Let an AI agent or a script open your projects, change them, render them and check them. REAPER runs in the background on **Windows or Linux**. On a Windows PC, the work stays on your machine, in a separate copy of REAPER with its own settings.
 
 ![Asking Claude Code to edit a REAPER song: it turns the bass down, adds a pad, renders the mix, reports the loudness and saves a screenshot](docs/media/claude.gif)
 
@@ -22,19 +22,32 @@ The agent installs REAPER and checks that everything works. In a cloud sandbox w
 
 ### Yourself
 
+On **Windows x64**, open PowerShell or Command Prompt. No WSL or existing REAPER install is needed.
+
+```powershell
+py -m pip install reaper-sandbox
+reaper-sandbox setup
+reaper-sandbox doctor
+```
+
+On **Ubuntu x86_64**:
+
 ```bash
 pip install reaper-sandbox
-reaper-sandbox setup --apt     # downloads REAPER and the tools it needs
-reaper-sandbox doctor          # everything should say ok
+reaper-sandbox setup --apt
+reaper-sandbox doctor
 ```
 
-Then start REAPER, run a line of ReaScript in it, and stop it:
+On either system, start a session, count the tracks (expect `0`), take a screenshot and stop:
 
-```bash
-reaper-sandbox session start
-reaper-sandbox lua 'reaper.CountTracks(0)'     # prints 0
-reaper-sandbox session stop
+```text
+reaper-sandbox session start tour --no-use
+reaper-sandbox lua -s tour "reaper.CountTracks(0)"
+reaper-sandbox session screenshot -s tour tour.png
+reaper-sandbox session stop tour
 ```
+
+On Windows, use `session start tour --show` to watch the private copy. By default it stays on a separate, hidden desktop. It doesn't use your regular REAPER settings or scan your plug-ins. [Screenshot and agent limits](docs/limits.md).
 
 ## What you can do with it
 
@@ -77,7 +90,7 @@ The [GitHub Action](docs/ci.md) runs any command in one step, and it also works 
 
 ## Requirements
 
-reaper-sandbox runs on Linux (x86_64) with Python 3.10 or newer. That's what cloud agents, GitHub Actions and servers use. On a Mac or Windows PC, use it through a cloud agent or [Docker](docs/docker.md). `setup --apt` installs the system packages it needs, which asks for your password. [Install details](docs/install.md).
+Use 64-bit Python 3.10 or newer on Windows x64 or Linux x86_64. On Ubuntu, `setup --apt` asks for permission to install system packages. On a Mac, use a cloud agent or [Docker](docs/docker.md). [Install details](docs/install.md).
 
 ## Learn more
 
