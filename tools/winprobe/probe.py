@@ -68,6 +68,34 @@ def capture(hwnd, dest):
     return f"ok={ok} {w}x{h} colours={len(img.getcolors(1 << 24) or [])}"
 
 
+def controls(h):
+    rows = []
+    def cb(c, _):
+        t = C.create_unicode_buffer(1000); r = C.c_size_t()
+        u.SendMessageTimeoutW(W.HWND(c), 0x0D, 1000, t, 2, 1000, C.byref(r))
+        cl = C.create_unicode_buffer(60); u.GetClassNameW(W.HWND(c), cl, 60)
+        rows.append((u.GetDlgCtrlID(W.HWND(c)), cl.value, t.value)); return True
+    u.EnumChildWindows(W.HWND(h), ENUM(cb), 0)
+    return rows
+
+
+seen = set()
+def pump(hdesk, pid):
+    """Answer plain message boxes by posting their default button, no focus or key presses needed."""
+    for w, p, title in windows(hdesk):
+        if p != pid or w in seen: continue
+        cl = C.create_unicode_buffer(60); u.GetClassNameW(W.HWND(w), cl, 60)
+        if cl.value != "#32770" or title.startswith(("REAPER v", "About")): continue
+        c = controls(w); seen.add(w); print("DIALOG", title, c, file=sys.stderr)
+        ids = [i for i, k_, _ in c if k_ == "Button"]
+        if ids: u.PostMessageW(W.HWND(w), 0x111, 6 if 6 in ids else ids[0], 0)
+
+
+def dump(png):
+    import base64
+    print("PNG", png.name, base64.b64encode(png.read_bytes()).decode())
+
+
 def fetch(url, dest):
     urllib.request.urlretrieve(url, dest)
     return hashlib.sha256(dest.read_bytes()).hexdigest()
@@ -121,7 +149,7 @@ def child_start():
     h = u.CreateDesktopW(DESK, None, None, 0, ALL, None)
     ph, pid, out = launch(WORK / "live", WORK / "base")
     # stay until REAPER is up: the desktop vanishes if this process exits before REAPER attaches to it
-    wait((out / "ready.txt").exists, 60)
+    wait(lambda: pump(h, pid) or (out / "ready.txt").exists(), 60)
     code = W.DWORD(); k.GetExitCodeProcess(W.HANDLE(ph), C.byref(code))
     print("exit code (259 = running)", code.value, "windows", windows(h), file=sys.stderr)
     if not (out / "ready.txt").exists():
@@ -195,9 +223,15 @@ def main():
     k.SetInformationJobObject(job, 9, lim, 144)
     p, pid2, out2 = launch(WORK / "job", WORK / "base"); k.AssignProcessToJobObject(job, p)
     p3, pid3, out3 = launch(WORK / "job2", WORK / "base"); k.AssignProcessToJobObject(job, p3)
-    r = wait((out2 / "ready.txt").exists, 60) and wait((out3 / "ready.txt").exists, 60)
+    hh = u.OpenDesktopW(DESK, 0, False, ALL)
+    r = wait(lambda: pump(hh, pid2) or pump(hh, pid3) or ((out2 / "ready.txt").exists() and (out3 / "ready.txt").exists()), 60)
     say("two REAPERs at once", r)
     k.CloseHandle(job); say("closing the job ends both", wait(lambda: not alive(pid2) and not alive(pid3), 10))
 
 
-child_start() if sys.argv[1:] == ["child"] else main()
+try:
+    child_start() if sys.argv[1:] == ["child"] else main()
+finally:
+    pass
+if sys.argv[1:] != ["child"]:
+    for f in OUT.glob("*.png"): dump(f)
