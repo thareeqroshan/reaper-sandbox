@@ -39,6 +39,23 @@ def check_image(path):
         print(f"{path.name}: {im.width}x{im.height}, client deviation {deviation:.1f}")
 
 
+def job_pids(record):
+    class Members(C.Structure):
+        _fields_ = [("total", W.DWORD), ("listed", W.DWORD), ("pids", C.c_size_t * 64)]
+
+    job = win._k.OpenJobObjectW(win._JOB_QUERY, False, "Local\\" + record["display"])
+    if not job:
+        assert C.get_last_error() == 2  # the job just closed
+        return [record["pids"]["reaper"]]
+    try:
+        info = Members()
+        win._check(win._k.QueryInformationJobObject(job, 3, C.byref(info), C.sizeof(info), None))
+        assert info.total == info.listed
+        return info.pids[:info.listed]
+    finally:
+        win._k.CloseHandle(job)
+
+
 def watch_default(desktop, done):
     """Check only PIDs from this test's session records, including during startup and shutdown."""
     samples = 0
@@ -48,9 +65,9 @@ def watch_default(desktop, done):
                 record = json.loads(win.retry_io(path.read_text, encoding="utf-8"))
             except FileNotFoundError:  # stopped during enumeration
                 continue
-            pid = record["pids"]["reaper"]
-            assert not win._handles(desktop, pid), f"hidden REAPER {pid} appeared on Default"
-            samples += 1
+            for pid in job_pids(record):
+                assert not win._handles(desktop, pid), f"hidden REAPER job member {pid} appeared on Default"
+                samples += 1
     assert samples > 0, "no session was observed"
     print(f"Default desktop: {samples} hidden-session checks, no visible REAPER windows")
 
@@ -99,7 +116,8 @@ def check_hidden(work):
         cli("session", "screenshot", "-s", s.name, shot, as_json=False)
         check_image(shot)
         project = work / "song \u00e9.rpp"
-        assert Path(cli("session", "save", "-s", s.name, project)["file"]) == project
+        saved = Path(cli("session", "save", "-s", s.name, project)["file"])
+        assert saved.samefile(project)
         assert "Signal" in project.read_text(encoding="utf-8")
         with session("other") as other:
             assert s.record["display"] != other.record["display"]
@@ -132,7 +150,7 @@ def check_hidden(work):
 def main():
     assert os.environ.get("REAPER_SANDBOX_HOME") and setup_env.installed_version() == setup_env.REAPER_VERSION
     with tempfile.TemporaryDirectory(prefix="REAPER \u97f3 ") as directory:
-        work = Path(directory)
+        work = Path(directory).resolve()  # the runner's TEMP may use a short (8.3) alias
         os.environ["REAPER_SANDBOX_SESSIONS"] = str(work / "sessions")
         desktop = win._check(win._u.OpenDesktopW("Default", 0, False, 0x41))
         try:
@@ -143,7 +161,7 @@ def main():
                     check_hidden(work)
                 finally:
                     done.set()
-                    watch.result()
+                watch.result()
             if "--hosted-show" in sys.argv:
                 assert os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and os.environ.get("GITHUB_ACTIONS") == "true"
                 with session("shown", show=True) as s:
