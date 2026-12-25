@@ -12,6 +12,8 @@ from pathlib import Path
 from . import backend
 
 CACHE = Path(os.environ.get("REAPER_SANDBOX_HOME", Path.home() / ".cache" / "reaper-sandbox"))
+if os.name == "nt":
+    CACHE = CACHE.absolute()
 REAPER_DIR = CACHE / backend.REAPER_PATH
 PLUGINS_DIR = CACHE / "UserPlugins"
 LICENSE_PATH = CACHE / "reaper-license.rk"
@@ -93,7 +95,7 @@ def fetch(url: str, dest: Path, sha256: str = "", retries: int = 3) -> None:
                 shutil.copyfileobj(r, f)
             if sha256 and sha256_file(tmp) != sha256:
                 raise ValueError(f"checksum mismatch for {url}")
-            tmp.replace(dest)
+            backend.retry_io(tmp.replace, dest)
             return
         except ValueError:
             tmp.unlink(missing_ok=True)
@@ -131,6 +133,8 @@ def setup(version: str = REAPER_VERSION, sha256: str | None = None, imgui: bool 
     if sha256 is None:
         sha256 = REAPER_SHA256 if version == REAPER_VERSION else ""
     if os.name == "nt":
+        if not backend.supported():
+            raise ValueError("Windows setup requires 64-bit Python on Windows x64")
         if not version.isascii() or not version.isdigit() or not sha256:
             raise ValueError("Windows setup requires a numeric REAPER version and its SHA-256")
         if version == REAPER_VERSION and sha256 != REAPER_SHA256:

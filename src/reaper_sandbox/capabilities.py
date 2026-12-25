@@ -6,7 +6,7 @@ import platform
 import shutil
 import sys
 
-from . import __version__, cli, setup_env
+from . import __version__, backend, cli, setup_env
 
 
 def describe(parser):
@@ -36,7 +36,7 @@ def capabilities():
         "modules": {name: importlib.util.find_spec("reaper_sandbox." + name) is not None
                     for name in ("state", "assertions", "theme", "quick")},
         "host": {
-            "cached_reaper": (setup_env.REAPER_DIR / "reaper").is_file(),
+            "cached_reaper": (setup_env.REAPER_DIR / backend.EXE).is_file(),
             "cached_extensions": {name: (setup_env.PLUGINS_DIR / file).is_file()
                                   for name, (_, file, _) in setup_env.EXTENSIONS.items()},
             "missing_packages": setup_env.missing_tools(),

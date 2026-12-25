@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import signal
 import subprocess
@@ -25,6 +26,16 @@ TOOLS = {"Xvfb": "xvfb", "xdotool": "xdotool", "wmctrl": "wmctrl", "import": "im
 EXCLUDE = ()
 QUIT_GRACE = 3.0
 Process = subprocess.Popen
+
+
+def supported() -> bool:
+    return platform.system() == "Linux" and platform.machine() == "x86_64"
+
+
+def lock_setup(file) -> None:
+    import fcntl
+
+    fcntl.flock(file, fcntl.LOCK_EX)
 
 
 def install(archive: Path, cache: Path) -> None:
@@ -66,8 +77,10 @@ def start_xvfb(screen: str, detach: bool = False) -> tuple[subprocess.Popen, str
     return proc, f":{disp}"
 
 
-def launch(app: Path, out: Path, home: Path, env: dict, screen: str, detach: bool,
+def launch(app: Path, out: Path, home: Path, env: dict, screen: str, detach: bool, show: bool,
            procs: list[Process]) -> tuple[Process, str]:
+    if show:
+        raise ValueError("--show is only available on Windows")
     xvfb, display = start_xvfb(screen, detach)
     procs.append(xvfb)
     env.setdefault("DISPLAY", display)
@@ -177,7 +190,7 @@ def close(procs: list[Process]) -> None:
 
 
 @contextmanager
-def windows(env: dict[str, str], pid: int):
+def windows(env: dict[str, str], pid: int, out: Path):
     """(window id, pid, title) for every window on the display."""
     try:
         res = subprocess.run(["wmctrl", "-lp"], env=env, capture_output=True, text=True, timeout=2)

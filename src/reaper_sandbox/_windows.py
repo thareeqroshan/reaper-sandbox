@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import ctypes as C
+import errno
+import json
+import msvcrt
 import os
+import platform
 import re
 import secrets
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import zlib
 from concurrent.futures import Future, TimeoutError as FutureTimeout
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from ctypes import wintypes as W
 from pathlib import Path
 
@@ -32,9 +37,26 @@ EXTENSIONS = {
 }
 TOOLS = {}
 # External audio bridges have no role with Dummy Audio and can leave shared mappings open.
-EXCLUDE = ("rearoute.dll", "rearoute32.dll", "reaperrewiredev.dll")
+EXCLUDE = ("rearoute.dll", "rearoute32.dll", "reaperrewiredev.dll", "userplugins", "reaper-license.rk")
 QUIT_GRACE = 12.0
 _FX_CACHE = "reaper-vstplugins64.ini"
+
+
+def supported() -> bool:
+    return platform.machine().lower() in ("amd64", "x86_64") and C.sizeof(C.c_void_p) == 8
+
+
+def lock_setup(file) -> None:
+    # The lock is released when the setup file closes, including on process exit.
+    file.seek(0)
+    while True:
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EACCES:
+                raise
+            time.sleep(0.1)
 
 
 def retry_io(operation, *args, **kwargs):
@@ -229,7 +251,7 @@ def _exited(process: int, timeout: float | None) -> bool:
 class Process:
     """The handles held by the launcher, including the desktop until REAPER attaches."""
 
-    def __init__(self, info: _ProcessInfo, job: int, desktop: int):
+    def __init__(self, info: _ProcessInfo, job: int, desktop: int | None):
         self.pid, self.handle = info.pid, info.process
         self.start = _created(self.handle)
         self.job, self.desktop = job, desktop
@@ -262,24 +284,48 @@ def _environment(app: Path, home: Path, env: dict) -> C.Array:
     for key in ("COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432",
                 "VST_PATH", "VST3_PATH", "CLAP_PATH", "LV2_PATH"):
         values[key] = str(empty)
+    values["PYTHONUTF8"] = "1"
+    values["PYTHONPATH"] = values["REAPER_SANDBOX_PYTHONPATH"]
     if any("\0" in k or "=" in k or "\0" in v for k, v in values.items()):
         raise ValueError("invalid Windows environment variable")
+    # REAPER's Lua getenv converts through the ANSI code page, unlike CreateProcessW.
+    values.update({"REAPER_SANDBOX_UTF8_" + k: v.encode().hex() for k, v in values.items() if not v.isascii()})
     return C.create_unicode_buffer("".join(f"{k}={v}\0" for k, v in sorted(values.items())))
 
 
-def launch(app: Path, out: Path, home: Path, env: dict, screen: str, detach: bool,
+def lua_cli() -> None:
+    """Run one S.cli or assertion call. ExecProcess merges the streams, so keep stdout separate."""
+    out = Path(os.environ["REAPER_SANDBOX_OUT"])
+    if "REAPER_SANDBOX_CWD" in os.environ:
+        os.chdir(os.environ["REAPER_SANDBOX_CWD"])
+    command, *args = json.loads(retry_io((out / "cli-args.json").read_text, encoding="utf-8"))
+    if command == "assertions":
+        from .assertions import main
+    elif command == "cli":
+        from .cli import main
+    else:
+        raise ValueError(f"unknown Lua helper: {command}")
+    sys.argv = ["reaper-sandbox", *args]
+    with (out / "cli-stdout.txt").open("w", encoding="utf-8") as output, redirect_stdout(output):
+        sys.exit(main())
+
+
+def launch(app: Path, out: Path, home: Path, env: dict, screen: str, detach: bool, show: bool,
            procs: list[Process]) -> tuple[Process, str]:
+    # Even a shown session needs a unique identity for its job and session record.
     display = "reaper-sandbox-" + secrets.token_hex(16)
     exe = str(app / EXE)
     args = [exe, "-newinst", "-cfgfile", str(app / "reaper.ini"), "-nosplash", "-ignoreerrors", "-new"]
     cmd = C.create_unicode_buffer(subprocess.list2cmdline(args))
-    si = _StartupInfo(cb=C.sizeof(_StartupInfo), lpDesktop=display)
+    si = _StartupInfo(cb=C.sizeof(_StartupInfo), lpDesktop="Default" if show else display)
     pi = _ProcessInfo()
     block = _environment(app, home, env)
     (out / "reaper.log").touch()
     with ExitStack() as cleanup:
-        desktop = _check(_u.CreateDesktopW(display, None, None, 0, _GENERIC_ALL, None))
-        cleanup.callback(_u.CloseDesktop, desktop)
+        desktop = None
+        if not show:
+            desktop = _check(_u.CreateDesktopW(display, None, None, 0, _GENERIC_ALL, None))
+            cleanup.callback(_u.CloseDesktop, desktop)
         C.set_last_error(0)
         job = _check(_k.CreateJobObjectW(None, "Local\\" + display))
         cleanup.callback(_k.CloseHandle, job)
@@ -306,6 +352,7 @@ def launch(app: Path, out: Path, home: Path, env: dict, screen: str, detach: boo
         cleanup.pop_all()
     env["DISPLAY"] = display
     env["REAPER_SANDBOX_SCREEN"] = screen
+    env["REAPER_SANDBOX_SHOW"] = "1" if show else "0"
     return proc, display
 
 
@@ -393,7 +440,8 @@ def close(procs: list[Process]) -> None:
         finally:
             _k.CloseHandle(proc.handle)
             _k.CloseHandle(proc.job)
-            _u.CloseDesktop(proc.desktop)
+            if proc.desktop:
+                _u.CloseDesktop(proc.desktop)
     procs.clear()
 
 
@@ -415,6 +463,10 @@ def _class(hwnd: int) -> str:
     return name.value
 
 
+def is_dialog(hwnd: int) -> bool:
+    return _class(hwnd) == "#32770"
+
+
 def _message(hwnd: int, msg: int, text: C.Array) -> None:
     result = C.c_size_t()
     # Bound cross-process WM_GETTEXT/WM_SETTEXT; a stalled plug-in must not hang the CLI.
@@ -429,10 +481,10 @@ def _control_text(hwnd: int) -> str:
 
 
 @contextmanager
-def _desktop(name: str):
+def _desktop(name: str, show: bool = False):
     if not _DESKTOP.fullmatch(name):
         raise OSError("not a private REAPER desktop")
-    desk = _check(_u.OpenDesktopW(name, 0, False, _GENERIC_ALL))
+    desk = _check(_u.OpenDesktopW("Default" if show else name, 0, False, _GENERIC_ALL))
     try:
         yield desk
     finally:
@@ -444,7 +496,8 @@ def _handles(desk: int, pid: int) -> list[int]:
 
     @_enum
     def visit(hwnd, _):
-        if _owned(hwnd, pid) and _u.IsWindowVisible(hwnd):
+        # REAPER adds a separate 16x16 topmost pin above every floating FX.
+        if _owned(hwnd, pid) and _u.IsWindowVisible(hwnd) and _class(hwnd) != "RPTopmostButton":
             handles.append(hwnd)
         return True
 
@@ -456,11 +509,14 @@ def _handles(desk: int, pid: int) -> list[int]:
 
 
 @contextmanager
-def windows(env: dict, pid: int):
+def windows(env: dict, pid: int, out: Path):
+    from .setup_env import REAPER_DIR
+
     # An attaching CLI loses access to the HWNDs as soon as it closes its desktop handle.
-    with _desktop(env["DISPLAY"]) as desk:
+    with _desktop(env["DISPLAY"], env.get("REAPER_SANDBOX_SHOW") == "1") as desk:
         wins = []
-        for hwnd in _handles(desk, pid):
+        # EnumDesktopWindows returns the topmost first. The shared "newest" selector takes the last.
+        for hwnd in reversed(_handles(desk, pid)):
             if not _owned(hwnd, pid):
                 continue
             title = _title(hwnd)
@@ -470,11 +526,16 @@ def windows(env: dict, pid: int):
                     title = "You have not yet selected an audio device."
             if title:
                 wins.append((hwnd, pid, title))
+        request = out / "ui-waiting.txt"
+        if request.exists() and any(_class(w) == "REAPERwnd" for w, _, _ in wins):
+            if not any(dialogs.is_evaluation(t) for _, _, t in wins):
+                cache_fx(out.parent / "REAPER", REAPER_DIR)
+                retry_io(request.replace, out / "ui-ready.txt")
         yield wins
 
 
 def press(env: dict, pid: int, wid: int, key: str) -> None:
-    if not _owned(wid, pid) or _class(wid) != "#32770":
+    if not _owned(wid, pid) or not is_dialog(wid):
         return
     if key == "Close":
         _check(_u.PostMessageW(wid, 0x0010, 0, 0))
@@ -534,7 +595,7 @@ def _capture(env: dict, pid: int, wid: int | str):
 
     from .sandbox import screen_size
 
-    with _desktop(env["DISPLAY"]) as desk:
+    with _desktop(env["DISPLAY"], env.get("REAPER_SANDBOX_SHOW") == "1") as desk:
         original = _check(_u.GetThreadDesktop(_k.GetCurrentThreadId()))
         _check(_u.SetThreadDesktop(desk))
         try:
@@ -584,7 +645,7 @@ def capture_window(env: dict, pid: int, wid: int | str, out_png: Path) -> str:
     try:
         rgb = result.result(timeout=_CAPTURE_TIMEOUT)
         if not (rgb != rgb[0, 0]).any():
-            return "PrintWindow returned a blank image"
+            return "PrintWindow returned a blank image; GPU-drawn windows such as ReaImGui may not be capturable"
         retry_io(out_png.write_bytes, _png(rgb))
         return f"ok {rgb.shape[1]}x{rgb.shape[0]}"
     except FutureTimeout:
