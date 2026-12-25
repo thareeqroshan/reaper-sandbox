@@ -6,6 +6,7 @@ import argparse
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -515,8 +516,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(fix_json_flag(argv))
     # a CI cancel (SIGTERM) or a closed terminal (SIGHUP) cleans up like Ctrl-C: REAPER and its display are stopped
     # and temp folders removed. A second Ctrl-C while stopping kills REAPER without waiting.
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, _interrupt)
+    signal.signal(signal.SIGTERM, _interrupt)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, _interrupt)
     try:
         return dispatch(args)
     except cli_session.CliError as e:
@@ -549,6 +551,8 @@ def dispatch(args) -> int:
             raise cli_session.CliError(str(e), cli_session.ENVIRONMENT, e.hint) from None
         except ValueError as e:  # checksum mismatch, or --from without a known checksum
             raise cli_session.CliError(str(e), cli_session.USAGE if args.archive else cli_session.ENVIRONMENT) from None
+        except (OSError, subprocess.SubprocessError) as e:
+            raise cli_session.CliError(f"could not install REAPER: {e}", cli_session.ENVIRONMENT) from None
     if args.cmd == "completion":
         from . import completion
 

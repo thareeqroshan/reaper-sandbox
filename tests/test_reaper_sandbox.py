@@ -160,7 +160,8 @@ class TestFetch(unittest.TestCase):
             self.assertEqual([p.name for p in (Path(d) / "out").iterdir()], ["ok"])  # no temp files left
 
     def test_reaper_url(self):
-        self.assertEqual(setup_env.reaper_url("786"), "https://www.reaper.fm/files/7.x/reaper786_linux_x86_64.tar.xz")
+        suffix = "x64-install.exe" if os.name == "nt" else "linux_x86_64.tar.xz"
+        self.assertEqual(setup_env.reaper_url("786"), f"https://www.reaper.fm/files/7.x/reaper786_{suffix}")
 
 
 @unittest.skipUnless(HAVE_LUAC, "luac5.4 not installed")
