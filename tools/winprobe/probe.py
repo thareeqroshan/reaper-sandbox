@@ -85,10 +85,10 @@ def pump(hdesk, pid):
     for w, p, title in windows(hdesk):
         if p != pid or w in seen: continue
         cl = C.create_unicode_buffer(60); u.GetClassNameW(W.HWND(w), cl, 60)
-        if cl.value != "#32770" or title.startswith(("REAPER v", "About")): continue
+        if cl.value != "#32770" or title.startswith(("REAPER v", "About", "Scanning", "Probe")): continue
         c = controls(w); seen.add(w); print("DIALOG", title, c, file=sys.stderr)
         ids = [i for i, k_, _ in c if k_ == "Button"]
-        if ids: u.PostMessageW(W.HWND(w), 0x111, 6 if 6 in ids else ids[0], 0)
+        if ids: u.PostMessageW(W.HWND(w), 0x111, 7 if 7 in ids else 2 if 2 in ids else ids[0], 0)
 
 
 def dump(png):
