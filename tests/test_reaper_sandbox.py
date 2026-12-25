@@ -66,6 +66,9 @@ class TestDialogs(unittest.TestCase):
     def test_known_safe_prompt_is_accepted(self):
         self.assertEqual(dialogs.decide("Portable installation", 0, None).keys, ("Return",))
 
+    def test_first_device_question_does_not_open_preferences(self):
+        self.assertEqual(dialogs.decide("You have not yet selected an audio device.", 0, None).keys, ("No",))
+
     def test_parse_answers(self):
         self.assertEqual(dialogs.parse_answers("Rename\tKick\nbad line\n\tx\n"), [("Rename", "Kick")])
 
@@ -73,8 +76,13 @@ class TestDialogs(unittest.TestCase):
 class TestHelpers(unittest.TestCase):
     def test_parse_install(self):
         i = sandbox.parse_install("Effects/My Plugin:Effects/tRoshan/My Plugin/")
-        self.assertEqual((str(i.src), i.dest), ("Effects/My Plugin", "Effects/tRoshan/My Plugin"))
+        self.assertEqual((i.src, i.dest), (Path("Effects") / "My Plugin", "Effects/tRoshan/My Plugin"))
         self.assertEqual(sandbox.parse_install("a.jsfx").dest, "")
+
+    def test_install_drive_colon_and_destination_are_distinct(self):
+        source = Path(r"D:\My plug-ins\guitar.jsfx")
+        self.assertEqual(sandbox.parse_install(str(source)), sandbox.Install(source, ""))
+        self.assertEqual(sandbox.parse_install(str(source) + r":Effects\My FX"), sandbox.Install(source, "Effects/My FX"))
 
     def test_default_dest(self):
         self.assertEqual(sandbox.default_dest(EX / "jsfx"), "Effects/jsfx")
@@ -83,7 +91,8 @@ class TestHelpers(unittest.TestCase):
 
     def test_reaper_ini_uses_dummy_audio(self):
         ini = sandbox.reaper_ini(48000, 256, now=1)
-        for line in ("linux_audio_mode=2", "audiocloseinactive=0", "dummy_srate=48000", "dummy_blocksize=256", "verchk=0"):
+        mode = "mode=4" if os.name == "nt" else "linux_audio_mode=2"
+        for line in (mode, "audiocloseinactive=0", "dummy_srate=48000", "dummy_blocksize=256", "verchk=0"):
             self.assertIn(line, ini)
 
     def test_reaper_window_fills_screen(self):
@@ -160,7 +169,8 @@ class TestFetch(unittest.TestCase):
             self.assertEqual([p.name for p in (Path(d) / "out").iterdir()], ["ok"])  # no temp files left
 
     def test_reaper_url(self):
-        self.assertEqual(setup_env.reaper_url("786"), "https://www.reaper.fm/files/7.x/reaper786_linux_x86_64.tar.xz")
+        suffix = "x64-install.exe" if os.name == "nt" else "linux_x86_64.tar.xz"
+        self.assertEqual(setup_env.reaper_url("786"), f"https://www.reaper.fm/files/7.x/reaper786_{suffix}")
 
 
 @unittest.skipUnless(HAVE_LUAC, "luac5.4 not installed")

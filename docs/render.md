@@ -32,7 +32,7 @@ reaper-sandbox render song.rpp --stems --srate 48000 --tail 2000 \
   --pattern '$project-$track' --out delivery/
 ```
 
-This gives each 48 kHz stem two extra seconds for reverb or delay. Single quotes keep Bash from expanding REAPER's wildcards. Choose `wav`, `flac`, `mp3` or `ogg` with `--format`.
+This adds two seconds for reverb or delay. In PowerShell, use one line and keep the single quotes. In cmd, use `--pattern "$project-$track"`. Choose `wav`, `flac`, `mp3` or `ogg` with `--format`.
 
 If a target already exists, the command exits with code 2. Choose a new output folder or use `--force` if you intend to replace those files.
 

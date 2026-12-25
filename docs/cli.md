@@ -20,8 +20,8 @@ Download REAPER and extensions. The pinned build is 786 (REAPER 7.86). [Installa
 | `--reaper-version REAPER_VERSION` | REAPER build number. Default 786. |
 | `--sha256 SHA256` | Checksum for a non-default REAPER version |
 | `--no-imgui` | Skip ReaImGui |
-| `--apt` | Install missing system packages with apt (uses sudo) |
-| `--from FILE` | Install REAPER from an official archive downloaded elsewhere, for networks that block www.reaper.fm. The file must match the pinned SHA-256 (or `--sha256`). [Sandboxes with a firewall](agents.md#sandboxes-with-a-firewall) |
+| `--apt` | Linux only: install missing packages with apt (uses sudo) |
+| `--from FILE` | Use an official Windows installer or Linux archive downloaded from www.reaper.fm. The file must match the pinned SHA-256 (or `--sha256` for other versions). [Sandboxes with a firewall](agents.md#sandboxes-with-a-firewall) |
 
 ## doctor
 
@@ -44,6 +44,7 @@ Keep REAPER running. The default name is `default`. Choose either `--open` or `-
 | `--screen SCREEN` | Hidden display size, WxHxDEPTH (default 1280x720x24) |
 | `--timeout TIMEOUT` | Seconds to wait for REAPER to start (default 60) |
 | `--no-use` | Do not make it the current session |
+| `--show` | Windows only: watch this private REAPER on your normal desktop. Hidden by default. |
 | `--json` | Print machine-readable JSON on stdout |
 
 ## session stop
@@ -99,7 +100,7 @@ Save in place or write a copy to the given path. Use a path for an unsaved proje
 
 `reaper-sandbox session screenshot FILE.png`
 
-Save a PNG of a window or the full display.
+Save a PNG of a window or the full session. Windows captures only the private REAPER. [GPU capture limits](limits.md).
 
 | Option | Meaning |
 | --- | --- |
@@ -146,6 +147,7 @@ Render a file in a temporary instance or omit it to use the open project. [Mixes
 | `--tail MS` | Render this much tail after the end |
 | `--pattern PATTERN` | REAPER file name pattern, e.g. '$project-$track' |
 | `--force` | Replace files that already exist |
+| `--show` | Windows only, with `FILE.rpp`: show the temporary REAPER while it renders. |
 | `--timeout TIMEOUT` | Seconds to allow for the render (default 600) |
 | `--session, -s NAME` | Select a session. If omitted, use `REAPER_SANDBOX_SESSION` or the current session. |
 | `--json` | Print machine-readable JSON on stdout |
@@ -265,14 +267,15 @@ These apply to `jsfx`, `reascript`, `script`, `test` and `audio render`.
 | `--install, -i SRC[:DEST]` | Copy a file or folder into REAPER's resource folder (repeatable), e.g. Effects/MyPlugin:Effects/MyPlugin |
 | `--env KEY=VALUE` | Environment variable for REAPER (repeatable) |
 | `--shots-dir SHOTS_DIR` | Where screenshots go (default: ./shots) |
-| `--sheet NAME` | Also tile all screenshots into NAME.png |
+| `--sheet NAME` | Also tile all screenshots into NAME.png (FFmpeg on Windows) |
+| `--show` | Windows only: show the private REAPER while it runs |
 | `--timeout TIMEOUT` | Maximum run time in seconds. Defaults by command are listed below. |
 | `--srate SRATE` | Dummy Audio rate in Hz. Default 44100. Audio renders follow the input rate. |
 | `--block-size BLOCK_SIZE` | Audio block size in samples. Default 1024. |
 | `--screen SCREEN` | Virtual screen size. Default 1280x900x24. |
-| `--reaper-dir REAPER_DIR` | Override the cached REAPER folder. |
-| `--plugins-dir PLUGINS_DIR` | Override the cached UserPlugins folder. |
-| `--license LICENSE` | Use `reaper-license.rk` to use (optional) |
+| `--reaper-dir REAPER_DIR` | Linux only: override the cached REAPER folder. |
+| `--plugins-dir PLUGINS_DIR` | Linux only: override the cached UserPlugins folder. |
+| `--license LICENSE` | Optional license. On Windows place it in the private setup cache. |
 | `--keep` | Keep the temp REAPER folder for inspection |
 | `--json FILE` | Also write the results as JSON |
 | `--record FILE` | Record an MP4 or GIF with FFmpeg. Repeat for multiple files. |

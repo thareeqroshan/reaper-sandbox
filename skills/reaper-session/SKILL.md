@@ -11,12 +11,16 @@ ReaScript can do, `lua` can do. The commands below are a starting point, not a l
 
 If `reaper-sandbox doctor` fails, use the reaper-setup skill first.
 
+On Windows the private copy stays on a hidden desktop. Only add `--show` at startup if the user wants
+to watch. Never use their regular REAPER or its settings. In Codex's Windows MXC sandbox, child processes
+end with each command. Use a one-shot run or one Python `with Session.start() as s:` block there.
+
 ## The loop
 
 ```bash
 reaper-sandbox session list                                   # pick an unused name
 reaper-sandbox session start work --no-use --open song.rpp    # or --template t.rpp, or neither for an empty project
-reaper-sandbox lua -s work 'reaper.CountTracks(0)'            # a bare expression prints its value
+reaper-sandbox lua -s work "reaper.CountTracks(0)"            # works in PowerShell, cmd and Bash
 reaper-sandbox lua -s work --file edit.lua                    # longer edits from a file
 reaper-sandbox state -s work --json                           # verify: tracks, FX, items, tempo...
 reaper-sandbox session save -s work song-edited.rpp           # write to a NEW path unless told otherwise
@@ -28,6 +32,7 @@ reaper-sandbox session stop work                              # unsaved work is 
 - Stop only sessions you started.
 - `session open -s NAME other.rpp` switches project and discards unsaved edits.
 - `session screenshot -s NAME shot.png [--window screen|newest|"title part"]` shows what REAPER shows.
+  Windows captures only that session's windows. GPU-drawn plug-ins such as ReaImGui can appear black.
 - `--install SRC[:DEST]` copies JSFX, scripts or other resources into the session's REAPER resource folder at
   start (e.g. `--install fx:Effects/mine`). `--env KEY=VALUE` passes variables (REAPER sees nothing else).
 

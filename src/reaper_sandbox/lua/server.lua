@@ -8,7 +8,8 @@
 -- function(S), which runs as a coroutine so S.sleep, S.wait and S.shot work. A bare expression such as
 -- `reaper.CountTracks(0)` is returned as is, REPL-style.
 -- $OUT/quit.txt ends the loop.
-local S = dofile(os.getenv("REAPER_SANDBOX_LIB"))
+local lib = ...
+local S = dofile(lib)
 local OUT, SEP = S.OUT, package.config:sub(1, 1)
 local INBOX = OUT .. SEP .. "inbox"
 
@@ -18,13 +19,6 @@ local function read(path)
   local s = f:read("a")
   f:close()
   return s
-end
-
-local function write_atomic(path, text)
-  local f = assert(io.open(path .. ".tmp", "w"))
-  f:write(text)
-  f:close()
-  os.rename(path .. ".tmp", path)
 end
 
 local function compile(code, name)
@@ -58,8 +52,8 @@ end
 local function run_command(id)
   local path = INBOX .. SEP .. id .. ".lua"
   local code = read(path)
-  os.remove(path)
-  if not code then return end
+  -- Leave a briefly locked request for the next tick. Never run it twice.
+  if not code or not os.remove(path) then return end
   S.checks, S.logs = {}, {}
   local started = reaper.time_precise()
   local fn, err = compile(code, "=lua")
@@ -73,7 +67,7 @@ local function run_command(id)
   reaper.UpdateArrange()
   local result, err_text = nil, nil
   if ok then result = ret else err_text = tostring(ret) end
-  write_atomic(OUT .. SEP .. "resp_" .. id .. ".json", S._enc({
+  S._write_atomic(OUT .. SEP .. "resp_" .. id .. ".json", S._enc({
     ok = ok, result = result, error = err_text,
     log = S.logs, checks = S.checks, seconds = reaper.time_precise() - started,
   }))
@@ -81,8 +75,8 @@ end
 
 S.run(function(S)
   -- close the evaluation reminder first, or it stays on top of the window in every screenshot
-  if reaper.JS_Window_Find then S.wait_ready() end
-  write_atomic(OUT .. SEP .. "ready.txt", reaper.GetAppVersion())
+  if SEP ~= "\\" and reaper.JS_Window_Find then S.wait_ready() end
+  S._write_atomic(OUT .. SEP .. "ready.txt", reaper.GetAppVersion())
   while not reaper.file_exists(OUT .. SEP .. "quit.txt") do
     for _, id in ipairs(pending()) do run_command(id) end
     coroutine.yield()

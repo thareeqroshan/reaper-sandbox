@@ -38,10 +38,11 @@ The keyword-only options for `Session.start` are listed below.
 | --- | --- |
 | `open` | Project path to load. Omit for an empty project. |
 | `current=False` | Set to `True` for later CLI calls and `Session.attach()` to use this session. |
+| `show=False` | On Windows, set to `True` to watch the private copy on your normal desktop. |
 | `screen="1280x720x24"` | Width, height and color depth. |
 | `installs` | List of `reaper_sandbox.sandbox.Install` objects to copy at startup. |
 | `env` | Dictionary of string environment variables for REAPER. |
-| `reaper_dir`, `plugins_dir`, `license_path` | Optional `Path` overrides for the cached installation, extensions and license. |
+| `reaper_dir`, `plugins_dir`, `license_path` | Linux path overrides. On Windows use only the private setup cache. |
 | `startup_timeout=60` | Maximum startup wait in seconds. |
 | `log` | Callback receiving log messages. Defaults to stderr. |
 

@@ -27,12 +27,19 @@
 --   S.json(text)                decode JSON into Lua tables
 -- Results go to $REAPER_SANDBOX_OUT/result.json, which the Python side reads.
 local S = {}
-local OUT = os.getenv("REAPER_SANDBOX_OUT") or reaper.GetResourcePath()
 local SEP = package.config:sub(1, 1)
+
+function S.env(name)
+  if SEP == "\\" then
+    local hex = os.getenv("REAPER_SANDBOX_UTF8_" .. name)
+    if hex then return (hex:gsub("%x%x", function(pair) return string.char(tonumber(pair, 16)) end)) end
+  end
+  return os.getenv(name)
+end
+
+local OUT = S.env("REAPER_SANDBOX_OUT") or reaper.GetResourcePath()
 S.OUT = OUT
 S.checks, S.logs = {}, {}
-
-function S.env(name) return os.getenv(name) end
 
 function S.log(...)
   local t = {}
@@ -60,24 +67,47 @@ function S.wait(fn, timeout)
   return false
 end
 
-local function write_atomic(path, text)
-  local f = assert(io.open(path .. ".tmp", "w"))
-  f:write(text)
-  f:close()
-  os.rename(path .. ".tmp", path)
+local function file_op(fn, ...)
+  local deadline = reaper.time_precise() + 1
+  while true do
+    local ok, err, code = fn(...)
+    if ok then return ok end
+    if SEP ~= "\\" or code ~= 13 or not coroutine.isyieldable() or reaper.time_precise() >= deadline then
+      error(err, 2)
+    end
+    coroutine.yield()
+  end
 end
 
--- Screenshots are taken by the Python side (it owns the X display): we write a request file and wait for the ack.
+local function replace(src, dest)
+  if SEP == "\\" and reaper.file_exists(dest) then file_op(os.remove, dest) end
+  file_op(os.rename, src, dest)
+end
+
+local function write_atomic(path, text)
+  local f = file_op(io.open, path .. ".tmp", "w")
+  assert(f:write(text))
+  assert(f:close())
+  replace(path .. ".tmp", path)
+end
+S._write_atomic = write_atomic
+
+-- Python owns the hidden display. Wait for a readable reply, not just a directory entry.
 local shotn = 0
 function S.shot(name, title)
   shotn = shotn + 1
   local req = OUT .. SEP .. "shotreq_" .. shotn .. ".txt"
   write_atomic(req, name .. "\n" .. (title or "*") .. "\n")
   local ack = OUT .. SEP .. "shotack_" .. shotn .. ".txt"
-  S.wait(function() return reaper.file_exists(ack) end, 10)
-  local a = io.open(ack)
-  local s = a and a:read("l") or "no ack"
-  if a then a:close() end
+  local s
+  S.wait(function()
+    local a = io.open(ack)
+    if not a then return false end
+    s = a:read("l")
+    a:close()
+    return s ~= nil
+  end, 10)
+  s = s or "no ack"
   S.log("shot", name, s)
   return s
 end
@@ -100,6 +130,13 @@ local function press_still_evaluating(dlg)
 end
 
 function S.wait_ready(timeout)
+  if SEP == "\\" then
+    -- The Win32 pump sees only this process. Never search other REAPERs on the user's desktop.
+    local ready = OUT .. SEP .. "ui-ready.txt"
+    if reaper.file_exists(ready) then return true end
+    write_atomic(OUT .. SEP .. "ui-waiting.txt", "")
+    return S.wait(function() return reaper.file_exists(ready) end, timeout or 15)
+  end
   if not reaper.JS_Window_Find then S.sleep(6) return true end
   local t0 = reaper.time_precise()
   return S.wait(function()
@@ -117,7 +154,7 @@ function S.caption(text)
   S.log("caption", text)
 end
 
-local function is_abs(p) return p:sub(1, 1) == "/" or p:match("^%a:[/\\]") ~= nil end
+local function is_abs(p) return p:match("^[/\\]") or p:match("^%a:[/\\]") end
 
 function S.here(path)
   if is_abs(path) then return path end
@@ -181,8 +218,7 @@ function S.render(path, opts)
       local name = reaper.EnumerateFiles(stage, i)
       if not name then break end
       local dest = dir .. SEP .. name
-      os.remove(dest)
-      os.rename(stage .. SEP .. name, dest)
+      replace(stage .. SEP .. name, dest)
       files[#files + 1] = dest
       i = i + 1
     end
@@ -227,7 +263,7 @@ end
 
 -- Where a test's files go: <results>/<test name>/<sub>, created on first use.
 function S.results_dir(sub)
-  local root = os.getenv("REAPER_SANDBOX_RESULTS") or (OUT .. SEP .. "results")
+  local root = S.env("REAPER_SANDBOX_RESULTS") or (OUT .. SEP .. "results")
   local dir = root .. SEP .. (S.test and S.test.name or "run") .. (sub and (SEP .. sub) or "")
   reaper.RecursiveCreateDirectory(dir, 0)
   return dir
@@ -243,10 +279,30 @@ local function read_all(path)
   return s
 end
 
+-- Avoid cmd.exe parsing entirely: only a fixed command and the interpreter path go on the
+-- command line. The per-instance JSON file preserves quotes, percent signs and Unicode paths.
+function S._windows_python(command, ...)
+  local args = {command}
+  for i = 1, select("#", ...) do args[#args + 1] = tostring(select(i, ...)) end
+  local py = command == "assertions" and S.env("ASSERT_PYTHON") or S.env("REAPER_SANDBOX_PYTHON")
+  local output = OUT .. SEP .. "cli-stdout.txt"
+  if reaper.file_exists(output) then file_op(os.remove, output) end
+  write_atomic(OUT .. SEP .. "cli-args.json", S._enc(args))
+  local response = reaper.ExecProcess('"' .. py .. '" -X utf8 -c "from reaper_sandbox._windows import lua_cli; lua_cli()"', 0)
+  local code, err = response:match("^(%-?%d+)\r?\n(.*)$")
+  if not code then error("could not start Python: " .. response, 2) end
+  return read_all(output), tonumber(code), (err:gsub("%s+$", ""))
+end
+
 -- Run the reaper-sandbox command line from inside REAPER: S.cli("audio", "analyze", wav) returns the decoded
 -- JSON it printed, its exit code and its stderr. Every command with JSON output works this way. Under
 -- `reaper-sandbox test` it runs in the folder the tests were started from.
 function S.cli(...)
+  if SEP == "\\" then
+    local out, code, err = S._windows_python("cli", ...)
+    local ok, data = pcall(S.json, out)
+    return ok and data or nil, code, err ~= "" and err or out
+  end
   local py = os.getenv("REAPER_SANDBOX_PYTHON") or "python3"
   local pypath = os.getenv("REAPER_SANDBOX_PYTHONPATH")
   local cwd = os.getenv("REAPER_SANDBOX_CWD") -- run in the folder `reaper-sandbox test` was started from
@@ -275,7 +331,7 @@ end
 local libs = {}
 function S.use(name)
   if not libs[name] then
-    local dir = (os.getenv("REAPER_SANDBOX_LIB") or ""):match("^(.*)[/\\]") or "."
+    local dir = (S.env("REAPER_SANDBOX_LIB") or ""):match("^(.*)[/\\]") or "."
     libs[name] = assert(loadfile(dir .. SEP .. name .. ".lua"))(S)
   end
   return libs[name]
@@ -348,6 +404,9 @@ function S.json(text)
     elseif c == '"' then
       return str()
     end
+    -- The audio CLI reports -Infinity for silence or too little audio to measure loudness.
+    if text:sub(pos, pos + 8) == "-Infinity" then pos = pos + 9 return -math.huge end
+    if text:sub(pos, pos + 7) == "Infinity" then pos = pos + 8 return math.huge end
     local lit = text:match("^%-?[%d%.eE%+%-]+", pos)
     if lit then pos = pos + #lit return tonumber(lit) end
     for _, w in ipairs({ { "true", true }, { "false", false }, { "null", nil } }) do
@@ -413,6 +472,7 @@ end
 
 -- Start audio (Dummy Audio) and log what is available, so every run's log says what it ran on.
 function S.boot()
+  if SEP == "\\" then assert(S.wait_ready(), "REAPER's startup window did not clear") end
   if reaper.Audio_IsRunning() == 0 then reaper.Audio_Init() end
   S.wait(function() return reaper.Audio_IsRunning() == 1 end, 5)
   S.log("reaper", reaper.GetAppVersion(), "audio", reaper.Audio_IsRunning(),

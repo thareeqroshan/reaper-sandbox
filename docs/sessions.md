@@ -6,12 +6,12 @@ reaper-sandbox session start scratch --no-use
 reaper-sandbox session list
 ```
 
-You should see two running sessions. The star beside `mix` marks the current one. Each session has a separate REAPER process, project, portable settings and Xvfb display. Xvfb provides the screen REAPER needs without showing windows on your desktop.
+You should see two running sessions. The star beside `mix` marks the current one. Each session has a separate REAPER process, project, portable settings and hidden display (a Windows desktop or Linux Xvfb). On Windows, `reaper-sandbox session start mix --show` lets you watch a new session without using your personal REAPER.
 
 ## Choose a session
 
 ```bash
-reaper-sandbox lua -s scratch 'local S = ... S.new_track("Bass")'
+reaper-sandbox lua -s scratch "local S = ... S.new_track('Bass')"
 reaper-sandbox state -s mix
 reaper-sandbox session use scratch
 reaper-sandbox state -s scratch
@@ -28,7 +28,7 @@ reaper-sandbox session screenshot -s scratch screen.png --window screen
 reaper-sandbox session save -s scratch bass.rpp
 ```
 
-The default screenshot shows the main window. Select `screen` for all windows, `newest` for the latest one or a quoted part of a title. Check the saved file before closing.
+The default screenshot shows the main window. Select `screen` for all session windows, `newest` for the latest one or a quoted part of a title. On Windows, even with `--show`, this never captures other applications. Some [GPU windows](limits.md) can be black.
 
 ```bash
 reaper-sandbox session stop scratch
@@ -39,7 +39,7 @@ Stopping deletes the session folder and discards unsaved work. Use positional na
 
 ## What runs in the background
 
-A Lua loop in REAPER reads command files from the session directory and writes replies there. Closing your terminal leaves the session running. No separate command server is needed. Known dialogs are suppressed or handled automatically. If a command stalls, [inspect the screen and logs](troubleshooting.md).
+A Lua loop in REAPER reads commands from the session directory and writes replies there. The session normally outlives your terminal. Some [agent sandboxes](limits.md) stop child processes instead. No separate server is needed. If a command stalls, [inspect the screen and logs](troubleshooting.md).
 
 By contrast, `render FILE.rpp`, `jsfx`, `reascript`, `script`, `test` and `audio render` launch temporary instances. Keep outputs outside temporary folders.
 

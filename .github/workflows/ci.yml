@@ -21,6 +21,28 @@ jobs:
       - run: python -m pip install -q numpy
       - run: python -m unittest discover -s tests -v
 
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q . pillow
+      - run: python -m unittest discover -s tests -v
+      - name: Private Windows install, hidden sessions, rendering, cleanup and opt-in display
+        env:
+          REAPER_SANDBOX_HOME: "${{ runner.temp }}\\private REAPER cache \u97f3"
+        run: |
+          reaper-sandbox setup
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          reaper-sandbox doctor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests\windows_smoke.py --hosted-show
+
   real-reaper:
     # the same checks against real REAPER, through the GitHub Action this repo ships
     runs-on: ubuntu-24.04

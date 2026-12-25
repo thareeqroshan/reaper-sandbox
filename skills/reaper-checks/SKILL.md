@@ -11,6 +11,10 @@ markers, renders, UI. The bundled checks are examples on the same mechanism, not
 
 If `reaper-sandbox doctor` fails, use the reaper-setup skill first.
 
+On Windows run the same checks locally in PowerShell or cmd. Each worker gets a private desktop and
+only the bundled effects and resources you install. A GPU-drawn window such as ReaImGui may capture
+as black. Check actual parameters, project state and audio too.
+
 Rules:
 - One check per fact, with a name that says what should be true and a `detail` that shows the measured value.
 - Put fixtures (projects, audio, JSFX) next to the tests and refer to them with paths relative to the test file.
@@ -65,8 +69,11 @@ reaper-sandbox test tests/ --lf               # only what failed last time
 reaper-sandbox test tests/ -k tempo -v        # filter by name, show every check
 reaper-sandbox test tests/ -u                 # write or accept audio snapshots
 reaper-sandbox test tests/ --json results.json --junit junit.xml
-reaper-sandbox test tests/ --install fx:Effects/mine --env DATA="$PWD/data"   # resources and variables for REAPER
+reaper-sandbox test tests/ --install fx:Effects/mine --env DATA="$PWD/data"   # PowerShell or Bash
 ```
+
+In cmd, use `--env "DATA=%CD%\data"`. Quote a whole install argument if it contains spaces,
+for example `--install "My FX:Effects/mine"`.
 
 Use `--isolate` for a fresh REAPER per file (tests otherwise share an instance, tracks cleared between files).
 Exit 0 all passed, 1 a test failed (skip/xfail don't fail), 3 environment, 4 timeout.

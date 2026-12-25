@@ -21,8 +21,7 @@ The promise: if REAPER can do it from a script, you can do it from here, without
 ## 2. Architecture in a few lines
 
 - One Python library (`reaper_sandbox`), with a thin command-line tool (`reaper-sandbox`) on top of it. There is no other service.
-- **Hidden screen:** on Linux each REAPER gets its own virtual display (Xvfb) and a fresh portable copy of REAPER
-  with Dummy Audio, so several can run at once and nothing appears on your screen.
+- **Hidden screen:** each portable REAPER has Dummy Audio and its own hidden Windows desktop or Linux Xvfb display.
 - **Sessions without a daemon:** `session start` launches REAPER and leaves it running. A small Lua loop inside
   REAPER picks up each command file dropped into the session's folder and writes the answer back. Every later
   command (from any terminal or script) talks to that same REAPER. REAPER itself is the only long-running process.
@@ -33,7 +32,7 @@ The promise: if REAPER can do it from a script, you can do it from here, without
 
 ## 3. Install and setup
 
-Linux x86_64 and Python 3.10 or newer. Windows and macOS are planned but not available yet.
+Windows x64 or Linux x86_64 and Python 3.10 or newer. See [installation](install.md) for Windows. On Ubuntu:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -282,8 +281,8 @@ Errors: `SessionError` (base), `SessionNotFound`, `SessionTimeout`, `LuaError` (
 
 ## 7. Known limits (be upfront about these)
 
-- **Linux x86_64 only** today. Windows and macOS are planned as small per-OS modules.
-- REAPER has no true headless mode. It draws windows to a hidden display, which is why Xvfb is needed.
+- Native Windows x64 and Linux x86_64. See [Windows capture and agent limits](limits.md).
+- REAPER draws windows to a hidden display. Only Linux needs Xvfb.
 - **Plugins:** JSFX and REAPER's own plugins work. VST3, CLAP and LV2 folders are not scanned yet. iLok and
   dongle-protected plugins cannot work on Linux or in containers.
 - No live audio input. Recording is replaced by inserting files and rendering offline.

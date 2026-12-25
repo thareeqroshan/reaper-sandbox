@@ -51,11 +51,7 @@ end
 local function publish()
   local data = {checks=S.checks, log=S.logs, errors=errors, console=console, tests=S.tests,
                 console_truncated=truncated, failure_screenshot=screenshot}
-  local path = S.OUT .. "/result.json"
-  local f = assert(io.open(path .. ".tmp", "w"))
-  assert(f:write(S._enc(data)))
-  assert(f:close())
-  assert(os.rename(path .. ".tmp", path))
+  S._write_atomic(S.OUT .. "/result.json", S._enc(data))
   S._watch_for_quit()
 end
 

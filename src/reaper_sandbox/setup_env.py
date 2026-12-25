@@ -1,4 +1,4 @@
-"""Download a pinned, checksum-verified portable REAPER for Linux and the native extensions tests usually need."""
+"""Download a pinned, checksum-verified portable REAPER and the native extensions tests usually need."""
 
 from __future__ import annotations
 
@@ -6,35 +6,30 @@ import hashlib
 import os
 import shutil
 import subprocess
-import tarfile
 import tempfile
 from pathlib import Path
 
+from . import backend
+
 CACHE = Path(os.environ.get("REAPER_SANDBOX_HOME", Path.home() / ".cache" / "reaper-sandbox"))
-REAPER_DIR = CACHE / "reaper_linux_x86_64" / "REAPER"
+if os.name == "nt":
+    CACHE = CACHE.resolve()
+REAPER_DIR = CACHE / backend.REAPER_PATH
 PLUGINS_DIR = CACHE / "UserPlugins"
 LICENSE_PATH = CACHE / "reaper-license.rk"
 VERSION_FILE = REAPER_DIR.parent / ".reaper-version"
 
 # Pinned builds: every machine and CI run gets the same verified binaries.
 REAPER_VERSION = "786"
-REAPER_SHA256 = "c2f9d8616bd1dc6175993b82451e1c6e352c6761e7ae6d72400a3f3dfb03bedb"
+REAPER_SHA256 = backend.REAPER_SHA256
+EXTENSION_URLS = {
+    "SWS": "https://github.com/reaper-oss/sws/releases/download/v2.14.0.7/",
+    "js_ReaScriptAPI": "https://raw.githubusercontent.com/juliansader/ReaExtensions/master/js_ReaScriptAPI/v1.310/",
+    "ReaImGui": "https://github.com/cfillion/reaimgui/releases/download/v0.10.0.5/",
+}
 EXTENSIONS = {
-    "SWS": (
-        "https://github.com/reaper-oss/sws/releases/download/v2.14.0.7/reaper_sws-x86_64.so",
-        "reaper_sws-x86_64.so",
-        "4cf0629aeeff346c1ed9a355ce826febfacf9775bd6f49f09b1b4f9f053b8644",
-    ),
-    "js_ReaScriptAPI": (
-        "https://raw.githubusercontent.com/juliansader/ReaExtensions/master/js_ReaScriptAPI/v1.310/reaper_js_ReaScriptAPI64.so",
-        "reaper_js_ReaScriptAPI64.so",
-        "5b06fd605ebcfed82cea39dabec180fa9905edc58a0d08c629d0672eba5f49ae",
-    ),
-    "ReaImGui": (
-        "https://github.com/cfillion/reaimgui/releases/download/v0.10.0.5/reaper_imgui-x86_64.so",
-        "reaper_imgui-x86_64.so",
-        "b967a30b356f1c689ab457f2ce393b936267e4287939ece616e10d74399e2997",
-    ),
+    name: (EXTENSION_URLS[name] + filename, filename, sha)
+    for name, (filename, sha) in backend.EXTENSIONS.items()
 }
 # Every host `setup` downloads from. Agent sandboxes with a firewall must allow these, or run setup before the
 # firewall starts. GitHub release downloads redirect to its asset hosts.
@@ -42,11 +37,11 @@ DOWNLOAD_HOSTS = ["www.reaper.fm", "github.com", "objects.githubusercontent.com"
                   "release-assets.githubusercontent.com", "raw.githubusercontent.com"]
 AGENT_DOCS = "https://github.com/thareeqroshan/reaper-sandbox/blob/main/docs/agents.md#sandboxes-with-a-firewall"
 APT_PACKAGES = ["xvfb", "openbox", "xdotool", "wmctrl", "x11-utils", "imagemagick"]
-TOOLS = {"Xvfb": "xvfb", "xdotool": "xdotool", "wmctrl": "wmctrl", "import": "imagemagick"}
+TOOLS = backend.TOOLS
 
 
 def reaper_url(version: str) -> str:
-    return f"https://www.reaper.fm/files/{version[0]}.x/reaper{version}_linux_x86_64.tar.xz"
+    return f"https://www.reaper.fm/files/{version[0]}.x/{backend.INSTALLER.format(version=version)}"
 
 
 def sha256_file(path: Path) -> str:
@@ -100,7 +95,7 @@ def fetch(url: str, dest: Path, sha256: str = "", retries: int = 3) -> None:
                 shutil.copyfileobj(r, f)
             if sha256 and sha256_file(tmp) != sha256:
                 raise ValueError(f"checksum mismatch for {url}")
-            tmp.replace(dest)
+            backend.retry_io(tmp.replace, dest)
             return
         except ValueError:
             tmp.unlink(missing_ok=True)
@@ -117,14 +112,14 @@ def missing_tools() -> list[str]:
 
 def installed_version() -> str | None:
     """The REAPER build in the cache, or None. A cache from before the version was recorded reads as "unknown"."""
-    if not (REAPER_DIR / "reaper").exists():
+    if not (REAPER_DIR / backend.EXE).is_file():
         return None
     return VERSION_FILE.read_text().strip() if VERSION_FILE.exists() else "unknown"
 
 
 def setup(version: str = REAPER_VERSION, sha256: str | None = None, imgui: bool = True, apt: bool = False,
           archive: Path | None = None) -> int:
-    """Install the pinned REAPER and extensions. `archive` is an official REAPER tarball downloaded elsewhere; it must
+    """Install the pinned REAPER and extensions. `archive` is an official REAPER download; it must
     match the pinned checksum (or `sha256`). Raises DownloadError when a host can't be reached."""
     pkgs = missing_tools()
     if pkgs:
@@ -137,6 +132,13 @@ def setup(version: str = REAPER_VERSION, sha256: str | None = None, imgui: bool 
             print("[setup] missing system tools; install them with:\n  " + " ".join(cmd))
     if sha256 is None:
         sha256 = REAPER_SHA256 if version == REAPER_VERSION else ""
+    if os.name == "nt":
+        if not backend.supported():
+            raise ValueError("Windows setup requires 64-bit Python on Windows x64")
+        if not version.isascii() or not version.isdigit() or not sha256:
+            raise ValueError("Windows setup requires a numeric REAPER version and its SHA-256")
+        if version == REAPER_VERSION and sha256 != REAPER_SHA256:
+            raise ValueError("checksum mismatch: use the pinned Windows installer from www.reaper.fm")
     if archive is not None and not sha256:
         raise ValueError(f"--from needs a checksum: pass --sha256 for REAPER {version}")
     current = installed_version()
@@ -147,21 +149,22 @@ def setup(version: str = REAPER_VERSION, sha256: str | None = None, imgui: bool 
         shutil.rmtree(REAPER_DIR.parent)
         current = None
     if current is None:
-        tar_path = CACHE / f"reaper{version}_linux_x86_64.tar.xz"
+        source = CACHE / backend.INSTALLER.format(version=version)
         if archive is not None:
             print(f"[setup] installing REAPER {version} from {archive}")
             if sha256_file(archive) != sha256:
                 raise ValueError(f"checksum mismatch for {archive}: expected the official REAPER {version} archive "
                                  f"({reaper_url(version)})")
-            tar_path = archive
+            source = archive
         else:
-            print(f"[setup] downloading REAPER {version} (linux x86_64)" + ("" if sha256 else " without a checksum"))
-            fetch(reaper_url(version), tar_path, sha256)
+            print(f"[setup] downloading REAPER {version} ({backend.PLATFORM})" + ("" if sha256 else " without a checksum"))
+            fetch(reaper_url(version), source, sha256)
         CACHE.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(tar_path) as tar:
-            tar.extractall(CACHE, filter="tar")
-        if archive is None:
-            tar_path.unlink(missing_ok=True)
+        try:
+            backend.install(source, CACHE, sha256)
+        finally:
+            if archive is None:
+                source.unlink(missing_ok=True)
         VERSION_FILE.write_text(version + "\n")
     else:
         print(f"[setup] REAPER {version} already at {REAPER_DIR}")
@@ -182,7 +185,7 @@ def doctor() -> int:
         found = shutil.which(tool)
         print(f"  {'ok ' if found else 'MISSING'} {tool:<8} ({pkg})")
         ok &= bool(found)
-    has_reaper = (REAPER_DIR / "reaper").exists()
+    has_reaper = (REAPER_DIR / backend.EXE).is_file()
     print(f"  {'ok ' if has_reaper else 'MISSING'} REAPER   ({REAPER_DIR})")
     for name, (_, filename, _) in EXTENSIONS.items():
         print(f"  {'ok ' if (PLUGINS_DIR / filename).exists() else '-- '} {name}")

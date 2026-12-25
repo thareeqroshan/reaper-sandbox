@@ -69,6 +69,8 @@ def decide(title: str, waited: float, answer: str | None) -> Action:
         return Action("type", ("Return",), text=answer, note=f"typed '{answer}'")
     if any(k in low for k in LOAD_PROMPTS):
         return Action("keys", ("Escape",), note="dismissed (media or plug-in missing)")
+    if low.startswith("you have not yet selected an audio device"):
+        return Action("keys", ("No",), note="declined audio device configuration")
     if any(k in low for k in AUTO_ACCEPT):
         return Action("keys", ("Return",), note="auto-accepted")
     if waited < UNANSWERED_DELAY:

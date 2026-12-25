@@ -24,6 +24,10 @@ end
 
 -- Keep all WAV parsing and measurement in the package's existing Python implementation.
 local function measure(name, mode, ...)
+  if package.config:sub(1, 1) == "\\" then
+    local report, code, err = S._windows_python("assertions", mode, "--", ...)
+    return S.check(name, code == 0, (report .. err):gsub("%s+$", ""))
+  end
   local parts = {quote(S.env("ASSERT_PYTHON") or "python3"), "-m reaper_sandbox.assertions", mode, "--"}
   for i = 1, select("#", ...) do parts[#parts+1] = quote(select(i, ...)) end
   local pipe, why = io.popen(table.concat(parts, " ") .. " 2>&1")

@@ -22,7 +22,9 @@ jobs:
           if-no-files-found: error
 ```
 
-The [action](../action.yml) installs system tools and Python, caches the REAPER download and runs one command. Its `run` input takes arguments **after** `reaper-sandbox`. Quotes group words. Shell variables, pipes and `$(...)` stay literal. For a loop or variable expansion use a normal shell step after the action.
+The [action](../action.yml) runs on Linux. It installs system tools and Python, caches the REAPER download and runs one command. Its `run` input takes arguments **after** `reaper-sandbox`. Quotes group words. Shell variables, pipes and `$(...)` stay literal. For a loop or variable expansion use a normal shell step after the action.
+
+On `windows-latest`, install with `python -m pip install reaper-sandbox`, then run `reaper-sandbox setup` and `reaper-sandbox doctor` directly. See the [native Windows job](../.github/workflows/ci.yml).
 
 ## Run tests instead
 

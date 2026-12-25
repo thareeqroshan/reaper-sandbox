@@ -20,9 +20,16 @@ HAVE_E2E = all(shutil.which(t) for t in ("Xvfb", "lua5.4", "wmctrl"))
 class CliBase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
         home = self.tmp / "home"
-        (home / "reaper_linux_x86_64").mkdir(parents=True)
-        (home / "reaper_linux_x86_64" / "REAPER").symlink_to(FAKE)
+        if os.name == "nt":
+            # The CLI argument checks need a cache entry, not a runnable Linux fixture or symlink privileges.
+            app = home / "reaper_windows_x64" / "REAPER"
+            app.mkdir(parents=True)
+            (app / "reaper.exe").touch()
+        else:
+            (home / "reaper_linux_x86_64").mkdir(parents=True)
+            (home / "reaper_linux_x86_64" / "REAPER").symlink_to(FAKE)
         self.env = {**os.environ, "REAPER_SANDBOX_HOME": str(home), "REAPER_SANDBOX_SESSIONS": str(self.tmp / "sessions"),
                     "PYTHONPATH": str(ROOT / "src"), "NO_COLOR": "1",
                     "FAKE_REAPER_REALTIME": "1"}  # REAPER inherits this; the fake one then runs in real time
@@ -31,7 +38,7 @@ class CliBase(unittest.TestCase):
 
     def rs(self, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, "-m", "reaper_sandbox", *args], env=self.env, input=stdin,
-                              capture_output=True, text=True, timeout=120, cwd=self.tmp)
+                              capture_output=True, encoding="utf-8", timeout=120, cwd=self.tmp)
 
     def start(self, *args: str) -> subprocess.CompletedProcess:
         r = self.rs("session", "start", *args, "--env", "FAKE_REAPER_REALTIME=1", "--timeout", "20")

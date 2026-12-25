@@ -20,18 +20,20 @@ def script(shell: str) -> str:
     return completion.SHELLS[shell](cli.build_parser())
 
 
+BASH = shutil.which("bash")
+
+
+@unittest.skipUnless(BASH and not (os.name == "nt" and Path(BASH).parent.name.lower() == "system32"),
+                     "needs native Bash or Git Bash")
 class BashTest(unittest.TestCase):
     def complete(self, *words: str) -> list[str]:
-        with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / "c.bash"
-            f.write_text(script("bash"))
-            words_q = " ".join(f"'{w}'" for w in words)
-            code = (f"source {f}; COMP_WORDS=(reaper-sandbox {words_q}); COMP_CWORD=$((${{#COMP_WORDS[@]}}-1)); "
-                    "_reaper_sandbox; printf '%s\\n' \"${COMPREPLY[@]}\"")
-            r = subprocess.run(["bash", "-c", code], capture_output=True, text=True, cwd=ROOT, timeout=30,
-                               env={**os.environ, "PATH": f"/nonexistent:{os.environ['PATH']}"})
+        words_q = " ".join(f"'{w}'" for w in words)
+        code = (script("bash") + f"\nCOMP_WORDS=(reaper-sandbox {words_q}); COMP_CWORD=$((${{#COMP_WORDS[@]}}-1)); "
+                "_reaper_sandbox; printf '%s\\n' \"${COMPREPLY[@]}\"")
+        r = subprocess.run([BASH, "-s"], input=code.encode(), capture_output=True, cwd=ROOT, timeout=30,
+                           env={**os.environ, "PATH": f"/nonexistent{os.pathsep}{os.environ['PATH']}"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        return r.stdout.split()
+        return r.stdout.decode().split()
 
     def test_commands_subcommands_options_and_choices(self):
         self.assertIn("render", self.complete(""))
@@ -43,7 +45,7 @@ class BashTest(unittest.TestCase):
         self.assertIn("examples", self.complete("test", "exam"))  # file names for arguments
 
     def test_syntax(self):
-        r = subprocess.run(["bash", "-n"], input=script("bash"), capture_output=True, text=True)
+        r = subprocess.run([BASH, "-n"], input=script("bash").encode(), capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
 

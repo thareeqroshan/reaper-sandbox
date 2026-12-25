@@ -1,4 +1,4 @@
-"""reaper-sandbox: run REAPER headless from the command line: drive live sessions, run scripts, test plugins, render audio."""
+"""Run a private REAPER on Windows x64 or Linux x86_64: edit sessions, test plugins and render audio."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -13,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import __version__, cli_session, runners, sandbox, setup_env
+from . import __version__, backend, cli_session, runners, sandbox, setup_env
 
 
 def add_common(p: argparse.ArgumentParser) -> None:
@@ -23,14 +24,15 @@ def add_common(p: argparse.ArgumentParser) -> None:
                    help="environment variable for REAPER (repeatable); KEY alone passes this shell's value. "
                         "REAPER sees nothing else from your environment besides PATH, locale, TZ, TMPDIR and user")
     p.add_argument("--shots-dir", default="shots", help="where screenshots go (default: ./shots)")
-    p.add_argument("--sheet", default="", metavar="NAME", help="also tile all screenshots into NAME.png")
+    p.add_argument("--sheet", default="", metavar="NAME", help="tile all screenshots into NAME.png (FFmpeg on Windows)")
     p.add_argument("--timeout", type=float, default=0, help="seconds before a run is stopped")
     p.add_argument("--srate", type=int, default=44100)
     p.add_argument("--block-size", type=int, default=1024)
     p.add_argument("--screen", default="1280x900x24", help="virtual screen size, WxHxDEPTH")
-    p.add_argument("--reaper-dir", default=str(setup_env.REAPER_DIR))
-    p.add_argument("--plugins-dir", default=str(setup_env.PLUGINS_DIR))
-    p.add_argument("--license", default=str(setup_env.LICENSE_PATH), help="reaper-license.rk to use (optional)")
+    cli_session.show_arg(p)
+    p.add_argument("--reaper-dir", default=str(setup_env.REAPER_DIR), help="Linux only: override the REAPER folder")
+    p.add_argument("--plugins-dir", default=str(setup_env.PLUGINS_DIR), help="Linux only: override the extensions folder")
+    p.add_argument("--license", default=str(setup_env.LICENSE_PATH), help="optional license (custom path on Linux only)")
     p.add_argument("--keep", action="store_true", help="keep the temp REAPER folder for inspection")
     p.add_argument("--json", nargs="?", const="-", default="", metavar="FILE",
                    help="print the results as JSON on stdout (the readable report goes to stderr). "
@@ -108,9 +110,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--reaper-version", default=setup_env.REAPER_VERSION)
     s.add_argument("--sha256", default=None, help="checksum for a non-default REAPER version")
     s.add_argument("--no-imgui", action="store_true", help="skip ReaImGui")
-    s.add_argument("--apt", action="store_true", help="install missing system packages with apt (uses sudo)")
+    s.add_argument("--apt", action="store_true", help="Linux only: install missing packages with apt (uses sudo)")
     s.add_argument("--from", dest="archive", default=None, metavar="FILE",
-                   help="install REAPER from an official archive downloaded elsewhere (checked against the pinned "
+                   help="use an official Windows installer or Linux archive downloaded elsewhere (checked against the pinned "
                         "SHA-256), for networks that block www.reaper.fm")
 
     sub.add_parser("doctor", help="check that everything a run needs is installed")
@@ -292,7 +294,7 @@ def audio_main(args) -> int:
                 raise cli_session.CliError(str(e), cli_session.USAGE) from None
             inp, in_sr = audio.write_wav(tmp / f"{args.signal}.wav", sig, 48000), 48000
         args.srate = in_sr  # run and render at the input's rate, so nothing is resampled
-        installs = _installs(args)
+        installs = cli_session.parse_installs(args.install)
         fx = []
         for j in map(Path, args.jsfx):
             if not j.exists():
@@ -381,14 +383,6 @@ def parse_params(items: list[str]) -> list[tuple[int, float]]:
     return out
 
 
-def _installs(args) -> list[sandbox.Install]:
-    installs = [sandbox.parse_install(x) for x in args.install]
-    for inst in installs:
-        if not inst.src.exists():
-            raise cli_session.CliError(f"--install source not found: {inst.src}", cli_session.USAGE)
-    return installs
-
-
 def collect_tests(paths: list[str], filt: str = "") -> list[Path]:
     files: list[Path] = []
     for p in map(Path, paths):
@@ -431,6 +425,7 @@ def config(args, startup_lua: str, installs, tag: str, label: str, default_timeo
         answers=Path(args.answers) if args.answers else None,
         record=[Path(r) for r in args.record],
         record_fps=args.fps,
+        show=args.show,
     )
 
 
@@ -510,13 +505,24 @@ def fix_json_flag(argv: list[str]) -> list[str]:
     return out
 
 
+def configure_stdio() -> None:
+    """Keep redirected Windows CLI input and output in UTF-8, including the quick launcher."""
+    if os.name == "nt":
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        configure_stdio()
     argv = sys.argv[1:] if argv is None else list(argv)
     args = build_parser().parse_args(fix_json_flag(argv))
     # a CI cancel (SIGTERM) or a closed terminal (SIGHUP) cleans up like Ctrl-C: REAPER and its display are stopped
     # and temp folders removed. A second Ctrl-C while stopping kills REAPER without waiting.
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, _interrupt)
+    signal.signal(signal.SIGTERM, _interrupt)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, _interrupt)
     try:
         return dispatch(args)
     except cli_session.CliError as e:
@@ -524,6 +530,9 @@ def main(argv: list[str] | None = None) -> int:
         if e.hint:
             cli_session.err(f"  hint: {e.hint}")
         return e.code
+    except OSError as e:
+        cli_session.err(f"error: {e}")
+        return cli_session.ENVIRONMENT
     except KeyboardInterrupt:
         sandbox.stop_all()
         cli_session.err("interrupted")
@@ -538,6 +547,8 @@ def _existing_file(path: str) -> Path:
 
 
 def dispatch(args) -> int:
+    if getattr(args, "show", False) and os.name != "nt":
+        raise cli_session.CliError("--show is only available on Windows", cli_session.USAGE)
     if cli_session.handles(args.cmd):
         return cli_session.run(args)
     if args.cmd == "setup":
@@ -549,6 +560,8 @@ def dispatch(args) -> int:
             raise cli_session.CliError(str(e), cli_session.ENVIRONMENT, e.hint) from None
         except ValueError as e:  # checksum mismatch, or --from without a known checksum
             raise cli_session.CliError(str(e), cli_session.USAGE if args.archive else cli_session.ENVIRONMENT) from None
+        except (OSError, subprocess.SubprocessError) as e:
+            raise cli_session.CliError(f"could not install REAPER: {e}", cli_session.ENVIRONMENT) from None
     if args.cmd == "completion":
         from . import completion
 
@@ -558,12 +571,12 @@ def dispatch(args) -> int:
         return cli_session.OK if setup_env.doctor() == 0 else cli_session.ENVIRONMENT
     if args.cmd == "audio":
         return audio_main(args)
-    if not (Path(args.reaper_dir) / "reaper").exists():
+    if os.name != "nt" and not (Path(args.reaper_dir) / backend.EXE).is_file():
         raise cli_session.CliError(f"REAPER is not installed (looked in {args.reaper_dir})", cli_session.ENVIRONMENT,
                                    "install it with: reaper-sandbox setup")
 
     lib = sandbox.LUA_DIR / "sandbox.lua"
-    installs = _installs(args)
+    installs = cli_session.parse_installs(args.install)
     t0 = time.monotonic()
 
     def finish(outputs: list[dict]) -> int:

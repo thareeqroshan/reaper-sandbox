@@ -68,10 +68,15 @@ def _json_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument("--json", action="store_true", help="print machine-readable JSON on stdout")
 
 
+def show_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--show", action="store_true",
+                   help="Windows only: show the private REAPER on your desktop instead of keeping it hidden")
+
+
 def add_parsers(sub) -> None:
     s = _parser(sub, "session", "start, list and stop REAPER sessions that stay open between commands", """
         reaper-sandbox session start --open song.rpp   # start REAPER; it becomes the current session
-        reaper-sandbox lua 'reaper.CountTracks(0)'      # later commands use the current session
+        reaper-sandbox lua "reaper.CountTracks(0)"      # later commands use the current session
         reaper-sandbox session save mixed.rpp
         reaper-sandbox session stop
     """)
@@ -93,6 +98,7 @@ def add_parsers(sub) -> None:
     st.add_argument("--screen", default="1280x720x24", help="hidden display size, WxHxDEPTH (default 1280x720x24)")
     st.add_argument("--timeout", type=float, default=60, help="seconds to wait for REAPER to start (default 60)")
     st.add_argument("--no-use", action="store_true", help="do not make it the current session")
+    show_arg(st)
     _json_arg(st)
 
     sp = _parser(ss, "stop", "close REAPER and delete the session", """
@@ -140,11 +146,11 @@ def add_parsers(sub) -> None:
     _session_arg(sh)
 
     lu = _parser(sub, "lua", "run Lua (the full ReaScript API) in a session and print the result", """
-        reaper-sandbox lua 'reaper.CountTracks(0)'
-        reaper-sandbox lua 'reaper.InsertTrackAtIndex(0, true)'
+        reaper-sandbox lua "reaper.CountTracks(0)"
+        reaper-sandbox lua "reaper.InsertTrackAtIndex(0, true)"
         reaper-sandbox lua --file add_reverb.lua
         echo 'return reaper.GetAppVersion()' | reaper-sandbox lua -
-        reaper-sandbox lua --json 'return {tempo = reaper.Master_GetTempo()}'
+        reaper-sandbox lua --json "return {tempo = reaper.Master_GetTempo()}"
 
         The code gets the helper library S as `...` (S.check, S.log, S.new_track...).
         Return a value to print it; return function(S) ... end to use S.sleep or S.wait.
@@ -173,6 +179,7 @@ def add_parsers(sub) -> None:
     rn.add_argument("--pattern", metavar="PATTERN", help="REAPER file name pattern, e.g. '$project-$track'")
     rn.add_argument("--force", action="store_true", help="replace files that already exist")
     rn.add_argument("--timeout", type=float, default=600, help="seconds to allow for the render (default 600)")
+    show_arg(rn)
     _session_arg(rn)
     _json_arg(rn)
 
@@ -219,6 +226,16 @@ def _existing(path: str, what: str) -> Path:
     return p
 
 
+def parse_installs(specs: list[str]) -> list[sandbox.Install]:
+    try:
+        installs = [sandbox.parse_install(x) for x in specs]
+    except ValueError as e:
+        raise CliError(str(e), USAGE) from None
+    for inst in installs:
+        _existing(str(inst.src), "--install source")
+    return installs
+
+
 def _fmt_value(v) -> str:
     if v is None:
         return ""
@@ -249,19 +266,17 @@ def _ago(t: float | None) -> str:
 def cmd_start(a) -> int:
     from . import setup_env
 
-    if not (setup_env.REAPER_DIR / "reaper").exists():
+    if setup_env.installed_version() is None:
         raise CliError(f"REAPER is not installed (looked in {setup_env.REAPER_DIR})", ENVIRONMENT,
                        "install it with: reaper-sandbox setup")
-    installs = [sandbox.parse_install(x) for x in a.install]
-    for inst in installs:
-        _existing(str(inst.src), "--install source")
+    installs = parse_installs(a.install)
     project = _existing(a.open or a.template, "project") if (a.open or a.template) else None
     if not a.json:
         err(f"Starting REAPER for session '{a.name}'...")
     t0 = time.monotonic()
     try:
         s = Session.start(a.name, current=not a.no_use, installs=installs, env=parse_env(a.env), screen=a.screen,
-                          startup_timeout=a.timeout)
+                          startup_timeout=a.timeout, show=a.show)
     except SessionTimeout as e:
         raise CliError(str(e), TIMEOUT) from None
     except SessionError as e:
@@ -280,7 +295,7 @@ def cmd_start(a) -> int:
         print(s.name)
         err(f"Session '{s.name}' is running REAPER {s.version} ({secs:.1f} s)"
             + ("" if a.no_use else " and is now the current session") + ".")
-        err("Next: reaper-sandbox lua 'reaper.CountTracks(0)'   |   reaper-sandbox session stop")
+        err(f'Next: reaper-sandbox lua -s {s.name} "reaper.CountTracks(0)"   |   reaper-sandbox session stop {s.name}')
     return OK
 
 
@@ -371,13 +386,13 @@ def cmd_lua(a) -> int:
         raise CliError("give Lua code or --file, not both", USAGE)
     if a.file:
         code_path = _existing(a.file, "Lua file").resolve()
-        code = f"return dofile({json.dumps(str(code_path), ensure_ascii=False)})"
+        code = f"return dofile({sandbox.lua_string(code_path)})"
     elif a.code == "-":
         code = sys.stdin.read()
     elif a.code:
         code = a.code
     else:
-        raise CliError("no Lua to run", USAGE, "try: reaper-sandbox lua 'reaper.CountTracks(0)'")
+        raise CliError("no Lua to run", USAGE, 'try: reaper-sandbox lua "reaper.CountTracks(0)"')
     s = _attach(a.session)
     reply = s.lua(code, timeout=a.timeout)
     checks = reply.get("checks") or []
@@ -409,15 +424,17 @@ def cmd_render(a) -> int:
         raise CliError(f"not a REAPER project: {project}", USAGE)
     t0 = time.monotonic()
     if project is None:
+        if a.show:
+            raise CliError("use --show with a project file or when starting the session", USAGE)
         s, own = _attach(a.session), False
     else:
-        if not (setup_env.REAPER_DIR / "reaper").exists():
+        if setup_env.installed_version() is None:
             raise CliError(f"REAPER is not installed (looked in {setup_env.REAPER_DIR})", ENVIRONMENT,
                            "install it with: reaper-sandbox setup")
         if not a.json:
             err(f"Rendering {project} ...")
         try:
-            s, own = Session.start(open=project), True
+            s, own = Session.start(open=project, show=a.show), True
         except SessionTimeout as e:
             raise CliError(str(e), TIMEOUT) from None
     try:
@@ -490,6 +507,6 @@ def run(a) -> int:
     except SessionTimeout as e:
         err(f"error: {e}")
         return TIMEOUT
-    except SessionError as e:
+    except (SessionError, OSError) as e:
         err(f"error: {e}")
         return ENVIRONMENT

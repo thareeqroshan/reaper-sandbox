@@ -17,13 +17,15 @@ class Isolation(unittest.TestCase):
             return {"status": "done", "tag": cfg.tag, "result": {"checks": [{"ok": True}], "tests": tests}}
 
         with tempfile.TemporaryDirectory() as root, patch.object(sandbox, "run", side_effect=fake) as run:
-            cwd = os.getcwd()
-            os.chdir(root)
-            self.addCleanup(os.chdir, cwd)
             for n in range(3):
                 (Path(root) / f"t_{n}.lua").touch()
-            rc = cli.main(["test", root, "-j", "2", "--isolate", "--record", "run.mp4", "--timeout", "11",
-                           "--reaper-dir", str(Path(__file__).parent / "fake_reaper")])
+            cwd = os.getcwd()
+            try:
+                os.chdir(root)
+                rc = cli.main(["test", root, "-j", "2", "--isolate", "--record", "run.mp4", "--timeout", "11",
+                               "--reaper-dir", str(Path(__file__).parent / "fake_reaper")])
+            finally:
+                os.chdir(cwd)
             self.assertEqual(rc, 0)
             configs = [call.args[0] for call in run.call_args_list]
             self.assertEqual(len(configs), 3)
@@ -35,7 +37,7 @@ class Isolation(unittest.TestCase):
 
     def test_stuck_dialog_does_not_repeat_confirmation(self):
         state = dict(done=set(), seen={}, logged=set(), used=set())
-        with tempfile.TemporaryDirectory() as root, patch.object(sandbox, "xdotool") as send, \
+        with tempfile.TemporaryDirectory() as root, patch.object(sandbox.backend, "press") as send, \
                 patch.object(sandbox.time, "monotonic") as clock:
             (Path(root) / "answers.txt").write_text("Prompt\tbutton:ok\n")
             for clock.return_value in (0, 1, 3, 6, 9):
