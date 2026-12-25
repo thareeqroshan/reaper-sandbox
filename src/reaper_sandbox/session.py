@@ -173,7 +173,7 @@ class Session:
         self.version: str = record.get("version", "")
         self._inst = inst  # set when this process started REAPER (and owns its child processes)
         self._log = log
-        self._env = {**os.environ, "DISPLAY": record["display"]}
+        self._env = {**os.environ, "DISPLAY": record["display"], "REAPER_SANDBOX_SCREEN": record.get("screen", DEFAULT_SCREEN)}
         self._dialog_state: dict = {"seen": {}, "done": set(), "used": set(), "logged": set()}
 
     # ---- lifecycle -------------------------------------------------------------------------------------------------
@@ -255,7 +255,7 @@ class Session:
     def _load(cls, name: str, log: Callable[[str], None] = _stderr_log) -> "Session":
         path = sessions_dir() / _check_name(name) / "session.json"
         try:
-            record = json.loads(path.read_text(encoding="utf-8"))
+            record = json.loads(backend.retry_io(path.read_text, encoding="utf-8"))
         except FileNotFoundError:
             raise SessionNotFound(f"no session named {name!r}; see `reaper-sandbox session list`") from None
         if os.name == "nt":
@@ -293,7 +293,7 @@ class Session:
                 raise SessionTimeout(f"REAPER did not start within {timeout:.0f} s. Output tail:\n{self._reaper_log_tail()}")
             self._pump()
             time.sleep(0.05)
-        self.version = self.record["version"] = ready.read_text(encoding="utf-8").strip()
+        self.version = self.record["version"] = backend.retry_io(ready.read_text, encoding="utf-8").strip()
         self._write_record()
 
     def _reaper_log_tail(self, n: int = 1500) -> str:
@@ -315,7 +315,7 @@ class Session:
     def stop(self) -> None:
         """Close REAPER and its display and delete the session folder."""
         if os.name == "nt" and (self.root / "session.json").exists():
-            current = json.loads((self.root / "session.json").read_text(encoding="utf-8"))
+            current = json.loads(backend.retry_io((self.root / "session.json").read_text, encoding="utf-8"))
             if current["display"] != self.record["display"]:
                 raise SessionError(f"session {self.name!r} has been replaced; refusing to stop it")
         if self._inst is not None:
@@ -339,10 +339,7 @@ class Session:
         """While waiting on REAPER: answer stray dialogs and take requested screenshots.
         The fallback for dialogs the settings did not prevent; it warns when it has to act."""
         pid = self.record["pids"]["reaper"]
-        wins = backend.list_windows(self._env, pid)
-        sandbox.handle_dialogs(self._env, pid, wins, self.out, self._dialog_state,
-                               lambda msg: self._log(f"warning: {msg}"))
-        sandbox.handle_shots(self._env, pid, wins, self.out)
+        sandbox.pump_windows(self._env, pid, self.out, self._dialog_state, lambda msg: self._log(f"warning: {msg}"))
 
     def lua(self, code: str, timeout: float = 60) -> dict:
         """Run Lua inside REAPER and return the reply: {"ok", "result", "error", "log", "checks", "seconds"}.
@@ -369,8 +366,8 @@ class Session:
                 self._pump()
                 last_pump = now
             time.sleep(0.01)
-        data = json.loads(resp.read_text(encoding="utf-8"))
-        resp.unlink(missing_ok=True)
+        data = json.loads(backend.retry_io(resp.read_text, encoding="utf-8"))
+        backend.retry_io(resp.unlink, missing_ok=True)
         data.setdefault("ok", False)
         return data
 
@@ -470,7 +467,7 @@ class Session:
             raise SessionError(f"screenshot failed: {ack}")
         out = Path(dest)
         out.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), out)
+        backend.retry_io(shutil.move, str(src), out)
         return out
 
     def install(self, src: str | Path, dest: str = "") -> list[str]:

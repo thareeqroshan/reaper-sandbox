@@ -52,8 +52,8 @@ end
 local function run_command(id)
   local path = INBOX .. SEP .. id .. ".lua"
   local code = read(path)
-  os.remove(path)
-  if not code then return end
+  -- Leave a briefly locked request for the next tick. Never run it twice.
+  if not code or not os.remove(path) then return end
   S.checks, S.logs = {}, {}
   local started = reaper.time_precise()
   local fn, err = compile(code, "=lua")

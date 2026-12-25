@@ -69,17 +69,22 @@ local function write_atomic(path, text)
 end
 S._write_atomic = write_atomic
 
--- Screenshots are taken by the Python side (it owns the X display): we write a request file and wait for the ack.
+-- Python owns the hidden display. Wait for a readable reply, not just a directory entry.
 local shotn = 0
 function S.shot(name, title)
   shotn = shotn + 1
   local req = OUT .. SEP .. "shotreq_" .. shotn .. ".txt"
   write_atomic(req, name .. "\n" .. (title or "*") .. "\n")
   local ack = OUT .. SEP .. "shotack_" .. shotn .. ".txt"
-  S.wait(function() return reaper.file_exists(ack) end, 10)
-  local a = io.open(ack)
-  local s = a and a:read("l") or "no ack"
-  if a then a:close() end
+  local s
+  S.wait(function()
+    local a = io.open(ack)
+    if not a then return false end
+    s = a:read("l")
+    a:close()
+    return s ~= nil
+  end, 10)
+  s = s or "no ack"
   S.log("shot", name, s)
   return s
 end

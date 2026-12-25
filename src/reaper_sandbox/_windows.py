@@ -7,9 +7,13 @@ import os
 import re
 import secrets
 import shutil
+import struct
 import subprocess
 import tempfile
+import threading
 import time
+import zlib
+from concurrent.futures import Future, TimeoutError as FutureTimeout
 from contextlib import ExitStack, contextmanager
 from ctypes import wintypes as W
 from pathlib import Path
@@ -33,14 +37,15 @@ QUIT_GRACE = 12.0
 _FX_CACHE = "reaper-vstplugins64.ini"
 
 
-def retry_io(operation, *args):
+def retry_io(operation, *args, **kwargs):
     """A scanner or a just-exited process can keep a file open for a moment."""
     deadline = time.monotonic() + 1.5
     while True:
         try:
-            return operation(*args)
+            return operation(*args, **kwargs)
         except OSError as exc:
-            if exc.winerror not in (5, 32, 33) or time.monotonic() >= deadline:
+            locked = isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (32, 33)
+            if not locked or time.monotonic() >= deadline:
                 raise
             time.sleep(0.05)
 
@@ -124,6 +129,7 @@ class _JobAccounting(C.Structure):
 
 _k = C.WinDLL("kernel32", use_last_error=True)
 _u = C.WinDLL("user32", use_last_error=True)
+_g = C.WinDLL("gdi32", use_last_error=True)
 _enum = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 
 
@@ -134,6 +140,7 @@ def _bind(fn, result, *args):
 _bind(_k.CreateProcessW, W.BOOL, W.LPCWSTR, W.LPWSTR, W.LPVOID, W.LPVOID, W.BOOL, W.DWORD,
       W.LPVOID, W.LPCWSTR, C.POINTER(_StartupInfo), C.POINTER(_ProcessInfo))
 _bind(_k.GetCurrentProcess, W.HANDLE)
+_bind(_k.GetCurrentThreadId, W.DWORD)
 _bind(_k.OpenProcess, W.HANDLE, W.DWORD, W.BOOL, W.DWORD)
 _bind(_k.GetProcessTimes, W.BOOL, W.HANDLE, *([C.POINTER(W.FILETIME)] * 4))
 _bind(_k.QueryFullProcessImageNameW, W.BOOL, W.HANDLE, W.DWORD, W.LPWSTR, W.LPDWORD)
@@ -152,6 +159,8 @@ _bind(_k.CloseHandle, W.BOOL, W.HANDLE)
 _bind(_u.CreateDesktopW, W.HANDLE, W.LPCWSTR, W.LPCWSTR, W.LPVOID, W.DWORD, W.DWORD, W.LPVOID)
 _bind(_u.OpenDesktopW, W.HANDLE, W.LPCWSTR, W.DWORD, W.BOOL, W.DWORD)
 _bind(_u.CloseDesktop, W.BOOL, W.HANDLE)
+_bind(_u.GetThreadDesktop, W.HANDLE, W.DWORD)
+_bind(_u.SetThreadDesktop, W.BOOL, W.HANDLE)
 _bind(_u.EnumDesktopWindows, W.BOOL, W.HANDLE, _enum, W.LPARAM)
 _bind(_u.GetWindowThreadProcessId, W.DWORD, W.HWND, W.LPDWORD)
 _bind(_u.IsWindowVisible, W.BOOL, W.HWND)
@@ -162,10 +171,22 @@ _bind(_u.GetDlgItem, W.HWND, W.HWND, C.c_int)
 _bind(_u.GetDlgCtrlID, C.c_int, W.HWND)
 _bind(_u.PostMessageW, W.BOOL, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
 _bind(_u.SendMessageTimeoutW, W.LPARAM, W.HWND, W.UINT, W.WPARAM, W.LPARAM, W.UINT, W.UINT, C.POINTER(C.c_size_t))
+_bind(_u.GetWindowRect, W.BOOL, W.HWND, C.POINTER(W.RECT))
+_bind(_u.GetWindowDC, W.HDC, W.HWND)
+_bind(_u.ReleaseDC, C.c_int, W.HWND, W.HDC)
+_bind(_u.PrintWindow, W.BOOL, W.HWND, W.HDC, W.UINT)
+_bind(_g.CreateCompatibleDC, W.HDC, W.HDC)
+_bind(_g.CreateDIBSection, W.HBITMAP, W.HDC, W.LPVOID, W.UINT, C.POINTER(W.LPVOID), W.HANDLE, W.DWORD)
+_bind(_g.SelectObject, W.HGDIOBJ, W.HDC, W.HGDIOBJ)
+_bind(_g.DeleteObject, W.BOOL, W.HGDIOBJ)
+_bind(_g.DeleteDC, W.BOOL, W.HDC)
+_bind(_g.GdiFlush, W.BOOL)
 
 _GENERIC_ALL = 0x10000000
 _JOB_QUERY, _JOB_TERMINATE = 0x0004, 0x0008
 _WAIT_TIMEOUT, _FAILED = 258, 0xFFFFFFFF
+_DESKTOP = re.compile("reaper-sandbox-[0-9a-f]{32}")
+_CAPTURE_TIMEOUT = 5.0
 
 
 def _check(result):
@@ -284,6 +305,7 @@ def launch(app: Path, out: Path, home: Path, env: dict, screen: str, detach: boo
         procs.append(proc)
         cleanup.pop_all()
     env["DISPLAY"] = display
+    env["REAPER_SANDBOX_SCREEN"] = screen
     return proc, display
 
 
@@ -312,7 +334,7 @@ def _matches(record: dict, job: int, process: int) -> bool:
 @contextmanager
 def _session_handles(record: dict, stop: bool = False):
     display = record["display"]
-    if not re.fullmatch("reaper-sandbox-[0-9a-f]{32}", display):
+    if not _DESKTOP.fullmatch(display):
         yield None
         return
     job = _k.OpenJobObjectW(_JOB_QUERY | (_JOB_TERMINATE if stop else 0), False, "Local\\" + display)
@@ -406,7 +428,18 @@ def _control_text(hwnd: int) -> str:
     return text.value
 
 
-def list_windows(env: dict, pid: int) -> list[tuple[int, int, str]]:
+@contextmanager
+def _desktop(name: str):
+    if not _DESKTOP.fullmatch(name):
+        raise OSError("not a private REAPER desktop")
+    desk = _check(_u.OpenDesktopW(name, 0, False, _GENERIC_ALL))
+    try:
+        yield desk
+    finally:
+        _u.CloseDesktop(desk)
+
+
+def _handles(desk: int, pid: int) -> list[int]:
     handles = []
 
     @_enum
@@ -415,26 +448,29 @@ def list_windows(env: dict, pid: int) -> list[tuple[int, int, str]]:
             handles.append(hwnd)
         return True
 
-    desk = _check(_u.OpenDesktopW(env["DISPLAY"], 0, False, _GENERIC_ALL))
-    try:
-        # A new desktop with no windows returns FALSE without setting an error.
-        C.set_last_error(0)
-        if not _u.EnumDesktopWindows(desk, visit, 0) and C.get_last_error():
-            raise C.WinError(C.get_last_error())
-    finally:
-        _u.CloseDesktop(desk)
-    wins = []
-    for hwnd in handles:
-        if not _owned(hwnd, pid):
-            continue
-        title = _title(hwnd)
-        if title == "REAPER" and _class(hwnd) == "#32770" and _u.GetDlgItem(hwnd, 7):
-            label = _u.FindWindowExW(hwnd, None, "Static", None)
-            if label and _control_text(label).startswith("You have not yet selected an audio device"):
-                title = "You have not yet selected an audio device."
-        if title:
-            wins.append((hwnd, pid, title))
-    return wins
+    # A new desktop with no windows returns FALSE without setting an error.
+    C.set_last_error(0)
+    if not _u.EnumDesktopWindows(desk, visit, 0) and C.get_last_error():
+        raise C.WinError(C.get_last_error())
+    return handles
+
+
+@contextmanager
+def windows(env: dict, pid: int):
+    # An attaching CLI loses access to the HWNDs as soon as it closes its desktop handle.
+    with _desktop(env["DISPLAY"]) as desk:
+        wins = []
+        for hwnd in _handles(desk, pid):
+            if not _owned(hwnd, pid):
+                continue
+            title = _title(hwnd)
+            if title == "REAPER" and _class(hwnd) == "#32770" and _u.GetDlgItem(hwnd, 7):
+                label = _u.FindWindowExW(hwnd, None, "Static", None)
+                if label and _control_text(label).startswith("You have not yet selected an audio device"):
+                    title = "You have not yet selected an audio device."
+            if title:
+                wins.append((hwnd, pid, title))
+        yield wins
 
 
 def press(env: dict, pid: int, wid: int, key: str) -> None:
@@ -463,3 +499,95 @@ def type_text(env: dict, pid: int, wid: int, text: str) -> None:
     if _owned(wid, pid):
         edit = _check(_u.FindWindowExW(wid, None, "Edit", None))
         _message(edit, 12, C.create_unicode_buffer(text))
+
+
+def _pixels(hwnd: int, pid: int):
+    """Print one owned window into a top-down BGRX bitmap."""
+    import numpy as np
+
+    if not _owned(hwnd, pid):
+        raise OSError("REAPER window disappeared")
+    rect = W.RECT()
+    _check(_u.GetWindowRect(hwnd, C.byref(rect)))
+    w, h = rect.right - rect.left, rect.bottom - rect.top
+    if w <= 0 or h <= 0:
+        raise OSError("REAPER window has no drawable area")
+    header = struct.pack("<IiiHH6I", 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+    bits = W.LPVOID()
+    with ExitStack() as cleanup:
+        dc = _check(_u.GetWindowDC(hwnd))
+        cleanup.callback(_u.ReleaseDC, hwnd, dc)
+        mem = _check(_g.CreateCompatibleDC(dc))
+        cleanup.callback(_g.DeleteDC, mem)
+        bmp = _check(_g.CreateDIBSection(dc, header, 0, C.byref(bits), None, 0))
+        cleanup.callback(_g.DeleteObject, bmp)
+        old = _check(_g.SelectObject(mem, bmp))
+        cleanup.callback(_g.SelectObject, mem, old)
+        _check(_u.PrintWindow(hwnd, mem, 2))  # PW_RENDERFULLCONTENT
+        _check(_g.GdiFlush())
+        raw = C.string_at(bits, w * h * 4)
+    return rect, np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 4)[:, :, 2::-1]
+
+
+def _capture(env: dict, pid: int, wid: int | str):
+    import numpy as np
+
+    from .sandbox import screen_size
+
+    with _desktop(env["DISPLAY"]) as desk:
+        original = _check(_u.GetThreadDesktop(_k.GetCurrentThreadId()))
+        _check(_u.SetThreadDesktop(desk))
+        try:
+            handles = _handles(desk, pid)
+            if wid != "root":
+                if wid not in handles:
+                    raise OSError("window is not on this REAPER desktop")
+                return _pixels(wid, pid)[1]
+            # Composite only REAPER's windows, back to front. Never read the physical screen.
+            w, h = screen_size(env["REAPER_SANDBOX_SCREEN"])
+            canvas = np.zeros((h, w, 3), dtype=np.uint8)
+            for hwnd in reversed(handles):
+                if not _owned(hwnd, pid) or not _title(hwnd):
+                    continue
+                r, rgb = _pixels(hwnd, pid)
+                x, y = max(0, r.left), max(0, r.top)
+                right, bottom = min(w, r.right), min(h, r.bottom)
+                if x < right and y < bottom:
+                    canvas[y:bottom, x:right] = rgb[y-r.top:bottom-r.top, x-r.left:right-r.left]
+            return canvas
+        finally:
+            _check(_u.SetThreadDesktop(original))
+
+
+def _png(rgb) -> bytes:
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    h, w, _ = rgb.shape
+    header = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    rows = b"".join(b"\0" + row.tobytes() for row in rgb)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+def capture_window(env: dict, pid: int, wid: int | str, out_png: Path) -> str:
+    # PrintWindow is synchronous. Only the worker changes desktops, and a late
+    # result can never write a file after the caller has timed out.
+    result = Future()
+
+    def capture():
+        try:
+            result.set_result(_capture(env, pid, wid))
+        except BaseException as exc:
+            result.set_exception(exc)
+
+    threading.Thread(target=capture, daemon=True).start()
+    try:
+        rgb = result.result(timeout=_CAPTURE_TIMEOUT)
+        if not (rgb != rgb[0, 0]).any():
+            return "PrintWindow returned a blank image"
+        retry_io(out_png.write_bytes, _png(rgb))
+        return f"ok {rgb.shape[1]}x{rgb.shape[0]}"
+    except FutureTimeout:
+        return "PrintWindow timed out"
+    except OSError as exc:
+        return f"capture failed: {exc}"

@@ -320,24 +320,22 @@ def handle_dialogs(env, reaper_pid, wins, out: Path, state: dict, log) -> None:
 
 def write_atomic(path: Path, text: str) -> None:
     tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    if os.name == "nt":
-        backend.retry_io(tmp.replace, path)
-    else:
-        tmp.replace(path)
+    backend.retry_io(tmp.write_text, text, encoding="utf-8")
+    backend.retry_io(tmp.replace, path)
 
 
 def handle_shots(env, reaper_pid, wins, out: Path) -> None:
     for req in sorted(out.glob("shotreq_*.txt")):
         n = req.stem.removeprefix("shotreq_")
-        lines = req.read_text(encoding="utf-8").splitlines()
+        lines = backend.retry_io(req.read_text, encoding="utf-8").splitlines()
         name = lines[0] if lines else f"shot_{n}"
         pat = lines[1] if len(lines) > 1 else "*"
         mine = [(w, t) for w, p, t in wins if p == reaper_pid]
         if pat == "@screen":
             wid = "root"
         elif pat == "@main":
-            wid = next((w for w, t in mine if re.search(r"REAPER v\d|unsaved project|\.rpp", t)), None)
+            wid = next((w for w, t in mine if not dialogs.is_evaluation(t)
+                        and re.search(r"REAPER v\d|unsaved project|\.rpp", t)), None)
         elif pat == "*":
             cands = [(w, t) for w, t in mine if not re.search(r"REAPER v\d|unsaved project|^Scanning ", t)]
             wid = cands[-1][0] if cands else None
@@ -347,8 +345,14 @@ def handle_shots(env, reaper_pid, wins, out: Path) -> None:
             msg = backend.capture_window(env, reaper_pid, wid, out / f"{name}.png")
         else:
             msg = f"no window (open: {[t for _, t in mine]})"
-        req.unlink(missing_ok=True)
+        backend.retry_io(req.unlink, missing_ok=True)
         write_atomic(out / f"shotack_{n}.txt", msg + "\n")
+
+
+def pump_windows(env: dict, pid: int, out: Path, state: dict, log) -> None:
+    with backend.windows(env, pid) as wins:
+        handle_dialogs(env, pid, wins, out, state, log)
+        handle_shots(env, pid, wins, out)
 
 
 def handle_captions(out: Path, t0: float | None, captions: list[list], marks: dict | None = None) -> None:
@@ -474,9 +478,7 @@ class Instance:
         """Answer dialogs, take requested screenshots, stamp captions. Call every ~0.1 s."""
         if self.reaper is None:
             return
-        wins = backend.list_windows(self.env, self.reaper.pid)
-        handle_dialogs(self.env, self.reaper.pid, wins, self.out, self.dialog_state, self.log)
-        handle_shots(self.env, self.reaper.pid, wins, self.out)
+        pump_windows(self.env, self.reaper.pid, self.out, self.dialog_state, self.log)
         handle_captions(self.out, self.rec_t0, self.captions, self.marks)
 
     def start_recording(self) -> bool:

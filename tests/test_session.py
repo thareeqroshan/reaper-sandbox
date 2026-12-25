@@ -84,7 +84,39 @@ class WindowsSessionTest(unittest.TestCase):
         name = "reaper-sandbox-" + secrets.token_hex(16)
         desktop = backend._check(backend._u.CreateDesktopW(name, None, None, 0, backend._GENERIC_ALL, None))
         self.addCleanup(backend._u.CloseDesktop, desktop)
-        self.assertEqual(backend.list_windows({"DISPLAY": name}, os.getpid()), [])
+        with backend.windows({"DISPLAY": name}, os.getpid()) as wins:
+            self.assertEqual(wins, [])
+
+    def test_physical_desktop_is_not_a_capture_target(self):
+        with mock.patch.object(backend._u, "OpenDesktopW") as open_desktop:
+            with self.assertRaisesRegex(OSError, "private"):
+                backend._capture({"DISPLAY": "Default"}, os.getpid(), "root")
+            open_desktop.assert_not_called()
+
+    def test_hung_capture_returns_without_a_late_write(self):
+        import threading
+
+        import numpy as np
+
+        release = threading.Event()
+        finished = threading.Event()
+
+        def stuck(*args):
+            release.wait(3)
+            finished.set()
+            return np.arange(12, dtype=np.uint8).reshape(2, 2, 3)
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(backend, "_capture", side_effect=stuck), \
+                mock.patch.object(backend, "_CAPTURE_TIMEOUT", 0.1):
+            path = Path(d) / "shot.png"
+            try:
+                message = backend.capture_window({}, 1, 2, path)
+                self.assertIn("timed out", message)
+                self.assertFalse(finished.is_set())
+            finally:
+                release.set()
+            self.assertTrue(finished.wait(2))
+            self.assertFalse(path.exists())
 
     def test_pid_reuse_never_sends_quit_or_ends_a_job(self):
         record = {"display": "reaper-sandbox-" + "a" * 32, "pids": {"reaper": 42}, "starts": {"reaper": "1"}}
@@ -112,6 +144,31 @@ class WindowsSessionTest(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "unexpected plug-ins"):
                 backend.cache_fx(app, base)
             self.assertFalse((base / index.name).exists())
+
+    def test_lua_reply_survives_a_sharing_violation(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "inbox").mkdir()
+            s = Session({"name": "test", "root": d, "out": d, "display": "private"})
+
+            def respond(path, text):
+                (out / f"resp_{path.stem}.json").write_text('{"ok":true,"result":42}')
+
+            read = Path.read_text
+            busy = True
+
+            def read_once_unlocked(path, **kwargs):
+                nonlocal busy
+                if busy:
+                    busy = False
+                    raise PermissionError(13, "busy")
+                return read(path, **kwargs)
+
+            with mock.patch.object(backend, "alive", return_value=True), \
+                    mock.patch.object(sess.sandbox, "write_atomic", side_effect=respond), \
+                    mock.patch.object(Path, "read_text", read_once_unlocked):
+                self.assertEqual(s.eval("6*7"), 42)
+            self.assertFalse(list(out.glob("resp_*.json")))
 
 
 @unittest.skipUnless(HAVE_E2E, "needs Xvfb, lua5.4 and wmctrl")

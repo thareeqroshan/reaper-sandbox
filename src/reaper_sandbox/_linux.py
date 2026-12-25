@@ -8,6 +8,7 @@ import signal
 import subprocess
 import tarfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 PLATFORM = "linux x86_64"
@@ -142,6 +143,10 @@ def remove_tree(root: Path) -> None:
     shutil.rmtree(root, ignore_errors=True)
 
 
+def retry_io(operation, *args, **kwargs):
+    return operation(*args, **kwargs)
+
+
 def terminate(proc: Process) -> str:
     _signal_group(proc.pid, signal.SIGTERM)
     try:
@@ -171,12 +176,14 @@ def close(procs: list[Process]) -> None:
     procs.clear()
 
 
-def list_windows(env: dict[str, str], pid: int) -> list[tuple[str, int, str]]:
+@contextmanager
+def windows(env: dict[str, str], pid: int):
     """(window id, pid, title) for every window on the display."""
     try:
         res = subprocess.run(["wmctrl", "-lp"], env=env, capture_output=True, text=True, timeout=2)
     except (OSError, subprocess.SubprocessError):
-        return []
+        yield []
+        return
     wins = []
     for line in res.stdout.splitlines():
         parts = line.split(None, 4)
@@ -185,7 +192,7 @@ def list_windows(env: dict[str, str], pid: int) -> list[tuple[str, int, str]]:
                 wins.append((parts[0], int(parts[2]), parts[4]))
             except ValueError:
                 pass
-    return wins
+    yield wins
 
 
 def _xdotool(env: dict[str, str], *args: str) -> None:
