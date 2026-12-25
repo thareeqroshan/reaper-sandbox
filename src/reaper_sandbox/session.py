@@ -107,10 +107,10 @@ class LuaError(SessionError):
 def sessions_dir() -> Path:
     """Where session folders live: $REAPER_SANDBOX_SESSIONS, else $XDG_STATE_HOME/reaper-sandbox/sessions."""
     env = os.environ.get("REAPER_SANDBOX_SESSIONS")
-    if env:
-        return Path(env)
-    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(state) / "reaper-sandbox" / "sessions"
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    base = Path(env) if env else state / "reaper-sandbox" / "sessions"
+    # Windows can give Python an 8.3 temp folder while the process image uses its long name.
+    return base.resolve() if os.name == "nt" else base
 
 
 def _current_file() -> Path:
@@ -192,8 +192,6 @@ class Session:
         """
         name = _check_name(name or f"s-{secrets.token_hex(3)}")
         root = sessions_dir() / name
-        if os.name == "nt":
-            root = root.absolute()
         if (root / "session.json").exists():
             old = cls._load(name)
             if old.alive:
@@ -259,10 +257,11 @@ class Session:
         except FileNotFoundError:
             raise SessionNotFound(f"no session named {name!r}; see `reaper-sandbox session list`") from None
         if os.name == "nt":
-            root = path.parent.absolute()
-            if (Path(record["root"]) != root or Path(record["out"]) != root / "out"
-                    or Path(record["app"]) != root / "REAPER"):
-                raise SessionError(f"session {name!r} points outside its private folder")
+            root = path.parent
+            for key, expected in (("root", root), ("out", root / "out"), ("app", root / "REAPER")):
+                if Path(record[key]).resolve() != expected:
+                    raise SessionError(f"session {name!r} points outside its private folder")
+                record[key] = str(expected)
         return cls(record, None, log)
 
     @classmethod

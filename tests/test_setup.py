@@ -72,7 +72,7 @@ class OfflineSetupTest(unittest.TestCase):
     """`setup --from` installs an official archive fetched elsewhere; a blocked host exits 3 with a hint."""
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
         cache = self.tmp / "setup cache"
         reaper_dir = cache / backend.REAPER_PATH
         patches = [

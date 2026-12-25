@@ -384,6 +384,8 @@ class Instance:
             self.root = cfg.root
         else:
             self.root = Path(tempfile.mkdtemp(prefix=f"reaper-sandbox-{cfg.tag}-"))
+            if os.name == "nt":
+                self.root = self.root.resolve()
         self.app, self.out, self.home = self.root / "REAPER", self.root / "out", self.root / "home"
         self.procs: list[backend.Process] = []
         self.env: dict[str, str] = {}

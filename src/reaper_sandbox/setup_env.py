@@ -13,7 +13,7 @@ from . import backend
 
 CACHE = Path(os.environ.get("REAPER_SANDBOX_HOME", Path.home() / ".cache" / "reaper-sandbox"))
 if os.name == "nt":
-    CACHE = CACHE.absolute()
+    CACHE = CACHE.resolve()
 REAPER_DIR = CACHE / backend.REAPER_PATH
 PLUGINS_DIR = CACHE / "UserPlugins"
 LICENSE_PATH = CACHE / "reaper-license.rk"
