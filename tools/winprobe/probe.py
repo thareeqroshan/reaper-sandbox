@@ -119,7 +119,13 @@ def lua(out, code, timeout=30):
 def child_start():
     """Started as its own process: open the desktop, launch REAPER, exit. REAPER must outlive this process."""
     h = u.CreateDesktopW(DESK, None, None, 0, ALL, None)
-    _, pid, out = launch(WORK / "live", WORK / "base")
+    ph, pid, out = launch(WORK / "live", WORK / "base")
+    # stay until REAPER is up: the desktop vanishes if this process exits before REAPER attaches to it
+    wait((out / "ready.txt").exists, 60)
+    code = W.DWORD(); k.GetExitCodeProcess(W.HANDLE(ph), C.byref(code))
+    print("exit code (259 = running)", code.value, "windows", windows(h), file=sys.stderr)
+    if not (out / "ready.txt").exists():
+        for i, w in enumerate(windows(h)): print(w, on_desktop(h, capture, w[0], OUT / f"stuck{i}.png"), file=sys.stderr)
     print(json.dumps({"desk": bool(h), "pid": pid, "out": str(out)}))
 
 
@@ -140,7 +146,7 @@ def main():
         print(url.rsplit("/", 1)[1], fetch(url, up / url.rsplit("/", 1)[1]))
 
     t = time.monotonic()
-    r = subprocess.run([sys.executable, __file__, "child"], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([sys.executable, __file__, "child"], capture_output=True, text=True, timeout=120)
     print(r.stdout, r.stderr); info = json.loads(r.stdout); out, pid = Path(info["out"]), info["pid"]
     h = u.OpenDesktopW(DESK, 0, False, ALL)
     say("REAPER and its desktop outlive the process that started them", bool(h) and alive(pid))
