@@ -31,6 +31,10 @@ class Install:
     src: Path
     dest: str
 
+    def __post_init__(self) -> None:
+        if os.name == "nt" and (Path(self.dest).anchor or ".." in Path(self.dest).parts):
+            raise ValueError("install destination must be inside the private REAPER folder")
+
 
 @dataclass
 class RunConfig:
@@ -54,6 +58,7 @@ class RunConfig:
     record_fps: int = 15
     root: Path | None = None  # where the REAPER copy and run files go (default: a new temp folder)
     detach: bool = False  # start REAPER and its display in their own session so they outlive this process
+    show: bool = False  # Windows: keep the private installation, but use the normal desktop
 
 
 # The only host variables REAPER sees, besides the ones the sandbox sets and the ones passed with --env.
@@ -69,11 +74,19 @@ def host_env() -> dict[str, str]:
 def parse_install(spec: str) -> Install:
     """SRC[:DEST]. Without DEST: .jsfx/.jsfx-inc files go to Effects/Sandbox, .lua to Scripts/Sandbox,
     a folder to Effects/<folder name> (and Scripts/<folder name> for its .lua files)."""
-    if ":" in spec and not re.match(r"^[A-Za-z]:[\\/]", spec):
-        src, dest = spec.split(":", 1)
-    else:
-        src, dest = spec, ""
-    return Install(Path(src), dest.strip("/\\"))
+    start = 2 if re.match(r"^[A-Za-z]:[\\/]", spec) else 0
+    split = spec.find(":", start)
+    if split == -1:
+        return Install(Path(spec), "")
+    return Install(Path(spec[:split]), spec[split + 1:].strip("/\\").replace("\\", "/"))
+
+
+def validate_installation(reaper_dir: Path, plugins_dir: Path, license_path: Path | None) -> None:
+    if os.name == "nt" and (reaper_dir != setup_env.REAPER_DIR or plugins_dir != setup_env.PLUGINS_DIR
+                            or license_path not in (None, setup_env.LICENSE_PATH)):
+        raise PermissionError("Windows uses only the private REAPER, extensions and optional license from `reaper-sandbox setup`")
+    if not (reaper_dir / backend.EXE).is_file():
+        raise FileNotFoundError(f"REAPER not found at {reaper_dir}. Run `reaper-sandbox setup` first.")
 
 
 def default_dest(path: Path) -> str:
@@ -88,6 +101,11 @@ def screen_size(screen: str) -> tuple[int, int]:
     """'1280x900x24' -> (1280, 900)."""
     w, h = screen.split("x")[:2]
     return int(w), int(h)
+
+
+def lua_string(value) -> str:
+    """Escape quotes and backslashes but keep UTF-8: Lua does not accept JSON's \\uXXXX."""
+    return json.dumps(str(value), ensure_ascii=False)
 
 
 def reaper_ini(sample_rate: int, block_size: int, now: int | None = None, screen: str = "1280x900x24",
@@ -350,8 +368,9 @@ def handle_shots(env, reaper_pid, wins, out: Path) -> None:
 
 
 def pump_windows(env: dict, pid: int, out: Path, state: dict, log) -> None:
-    with backend.windows(env, pid) as wins:
-        handle_dialogs(env, pid, wins, out, state, log)
+    with backend.windows(env, pid, out) as wins:
+        prompts = [win for win in wins if backend.is_dialog(win[0])] if os.name == "nt" else wins
+        handle_dialogs(env, pid, prompts, out, state, log)
         handle_shots(env, pid, wins, out)
 
 
@@ -393,10 +412,7 @@ class Instance:
     """
 
     def __init__(self, cfg: RunConfig):
-        if os.name == "nt" and (cfg.reaper_dir != setup_env.REAPER_DIR or cfg.plugins_dir != setup_env.PLUGINS_DIR):
-            raise ValueError("Windows sessions only use the private REAPER and extensions from `reaper-sandbox setup`")
-        if not (cfg.reaper_dir / backend.EXE).is_file():
-            raise FileNotFoundError(f"REAPER not found at {cfg.reaper_dir}. Run `reaper-sandbox setup` first.")
+        validate_installation(cfg.reaper_dir, cfg.plugins_dir, cfg.license_path)
         self.cfg = cfg
         if cfg.root is not None:
             cfg.root.mkdir(parents=True, exist_ok=not (os.name == "nt" and cfg.detach))
@@ -465,7 +481,7 @@ class Instance:
         self.env = env
         with _live_lock:
             _live.add(self)
-        self.reaper, self.display = backend.launch(app, out, home, env, cfg.screen, cfg.detach, self.procs)
+        self.reaper, self.display = backend.launch(app, out, home, env, cfg.screen, cfg.detach, cfg.show, self.procs)
         self.log(f"REAPER pid {self.reaper.pid} on {self.display}" + (f" ({cfg.label})" if cfg.label else ""))
         if cfg.record:
             self.start_recording()
@@ -563,9 +579,10 @@ class Instance:
                 self.log(f"REAPER did not quit when asked; {how}")
         except KeyboardInterrupt:
             self.kill()
-        backend.close(self.procs)
-        with _live_lock:
-            _live.discard(self)
+        finally:
+            backend.close(self.procs)
+            with _live_lock:
+                _live.discard(self)
         if self.cfg.keep:
             self.log(f"kept sandbox at {self.root}")
         else:
@@ -597,7 +614,7 @@ def run(cfg: RunConfig) -> dict:
             inst.stop_recording(cfg.record)
 
         if result_file.exists():
-            result = json.loads(result_file.read_text(encoding="utf-8"))
+            result = json.loads(backend.retry_io(result_file.read_text, encoding="utf-8"))
         elif status != "done":
             tail = (inst.out / "reaper.log").read_text(errors="replace")[-2000:]
             result["log"].append(f"no result.json; REAPER output tail:\n{tail}")

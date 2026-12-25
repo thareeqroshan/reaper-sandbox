@@ -63,7 +63,7 @@ class SessionUnitTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows private sessions")
     def test_windows_refuses_foreign_install_or_replaced_session(self):
-        with self.assertRaisesRegex(ValueError, "private REAPER"):
+        with self.assertRaisesRegex(PermissionError, "private REAPER"):
             Session.start("test", reaper_dir=self.tmp / "other")
         root = self.tmp / "test"
         root.mkdir()
@@ -84,7 +84,7 @@ class WindowsSessionTest(unittest.TestCase):
         name = "reaper-sandbox-" + secrets.token_hex(16)
         desktop = backend._check(backend._u.CreateDesktopW(name, None, None, 0, backend._GENERIC_ALL, None))
         self.addCleanup(backend._u.CloseDesktop, desktop)
-        with backend.windows({"DISPLAY": name}, os.getpid()) as wins:
+        with tempfile.TemporaryDirectory() as d, backend.windows({"DISPLAY": name}, os.getpid(), Path(d)) as wins:
             self.assertEqual(wins, [])
 
     def test_physical_desktop_is_not_a_capture_target(self):

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import backend, sandbox, setup_env
+from .sandbox import lua_string as _lua_str
 
 STATE_LUA = r"""
 local function db(v) return v > 0 and 20 * math.log(v, 10) or -150 end
@@ -153,11 +154,6 @@ def _lua_list(values: list) -> str:
     return "{" + ", ".join(one(v) for v in values) + "}"
 
 
-def _lua_str(v) -> str:
-    """A Lua string literal. JSON escapes are valid Lua escapes once non-ASCII text is kept as UTF-8."""
-    return json.dumps(str(v), ensure_ascii=False)
-
-
 def _stderr_log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
 
@@ -173,7 +169,10 @@ class Session:
         self.version: str = record.get("version", "")
         self._inst = inst  # set when this process started REAPER (and owns its child processes)
         self._log = log
-        self._env = {**os.environ, "DISPLAY": record["display"], "REAPER_SANDBOX_SCREEN": record.get("screen", DEFAULT_SCREEN)}
+        self._env = {**os.environ, "DISPLAY": record["display"]}
+        if os.name == "nt":
+            self._env = {"DISPLAY": record["display"], "REAPER_SANDBOX_SCREEN": record.get("screen", DEFAULT_SCREEN),
+                         "REAPER_SANDBOX_SHOW": "1" if record.get("show") else "0"}
         self._dialog_state: dict = {"seen": {}, "done": set(), "used": set(), "logged": set()}
 
     # ---- lifecycle -------------------------------------------------------------------------------------------------
@@ -182,12 +181,13 @@ class Session:
     def start(cls, name: str | None = None, *, open: str | Path | None = None, current: bool = False,
               screen: str = DEFAULT_SCREEN, installs: list[sandbox.Install] | None = None,
               env: dict[str, str] | None = None, reaper_dir: Path | None = None, plugins_dir: Path | None = None,
-              license_path: Path | None = None, startup_timeout: float = 60,
+              license_path: Path | None = None, startup_timeout: float = 60, show: bool = False,
               log: Callable[[str], None] = _stderr_log) -> "Session":
         """Start REAPER on a hidden display and wait until it takes commands.
 
         name: the session's name (default: a new unique one). current: make it the current session,
         the one Session.attach() and the command line use when no name is given. open: a project to load.
+        Windows: show=True opens this private REAPER on the normal desktop.
         The session keeps running after this process exits; call stop() (or use `with`) to end it.
         """
         name = _check_name(name or f"s-{secrets.token_hex(3)}")
@@ -207,10 +207,10 @@ class Session:
             plugins_dir=Path(plugins_dir or setup_env.PLUGINS_DIR),
             # Lua's os.getenv on Windows converts paths to the legacy ANSI code page.
             startup_lua=(f"assert(loadfile({_lua_str(sandbox.LUA_DIR / 'server.lua')}))("
-                         f"{_lua_str(sandbox.LUA_DIR / 'sandbox.lua')}, {_lua_str(root / 'out')})\n"),
+                         f"{_lua_str(sandbox.LUA_DIR / 'sandbox.lua')})\n"),
             installs=list(installs or []),
             license_path=Path(license_path) if license_path else setup_env.LICENSE_PATH,
-            screen=screen, tag=name, env=dict(env or {}), root=root, detach=True,
+            screen=screen, tag=name, env=dict(env or {}), root=root, detach=True, show=show,
         )
         try:
             inst = sandbox.Instance(cfg)
@@ -224,11 +224,11 @@ class Session:
                 "name": name, "root": str(root), "out": str(inst.out), "app": str(inst.app), "display": inst.display,
                 "screen": screen, **backend.process_info(inst.procs), "started": time.time(), "version": "",
             }
+            if show:
+                record["show"] = True
             s = cls(record, inst, log)
             s._write_record()
             s._wait_ready(startup_timeout)
-            if os.name == "nt" and not cfg.installs:
-                backend.cache_fx(inst.app, cfg.reaper_dir)
             if open is not None:
                 s.open(open)
             if current:
@@ -287,6 +287,10 @@ class Session:
         ready = self.out / "ready.txt"
         deadline = time.monotonic() + timeout
         while not ready.exists():
+            if (self.out / "result.json").exists():
+                data = json.loads(backend.retry_io((self.out / "result.json").read_text, encoding="utf-8"))
+                details = "\n".join(c["detail"] for c in data.get("checks", []) if not c.get("ok"))
+                raise SessionError(f"REAPER's startup script stopped before accepting commands: {details}")
             if not self.alive:
                 raise SessionError(f"REAPER exited during start-up. Output tail:\n{self._reaper_log_tail()}")
             if time.monotonic() > deadline:
@@ -441,7 +445,7 @@ class Session:
                 raise FileExistsError(f"would overwrite {clash[0]}" + (f" and {len(clash) - 1} more" if len(clash) > 1 else ""))
             for f, t in zip(files, targets):
                 t.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(f), t)
+                backend.retry_io(shutil.move, str(f), t)
             return targets
         finally:
             shutil.rmtree(stage, ignore_errors=True)

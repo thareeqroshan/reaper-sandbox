@@ -8,8 +8,8 @@
 -- function(S), which runs as a coroutine so S.sleep, S.wait and S.shot work. A bare expression such as
 -- `reaper.CountTracks(0)` is returned as is, REPL-style.
 -- $OUT/quit.txt ends the loop.
-local lib, out = ...
-local S = assert(loadfile(lib))(out, lib)
+local lib = ...
+local S = dofile(lib)
 local OUT, SEP = S.OUT, package.config:sub(1, 1)
 local INBOX = OUT .. SEP .. "inbox"
 
@@ -75,7 +75,7 @@ end
 
 S.run(function(S)
   -- close the evaluation reminder first, or it stays on top of the window in every screenshot
-  if reaper.JS_Window_Find then S.wait_ready() end
+  if SEP ~= "\\" and reaper.JS_Window_Find then S.wait_ready() end
   S._write_atomic(OUT .. SEP .. "ready.txt", reaper.GetAppVersion())
   while not reaper.file_exists(OUT .. SEP .. "quit.txt") do
     for _, id in ipairs(pending()) do run_command(id) end

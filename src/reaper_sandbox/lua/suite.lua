@@ -6,11 +6,12 @@
 -- Every test gets a record in S.tests (name, file, status, seconds, and the checks and log lines it produced).
 -- When a test fails and $REAPER_SANDBOX_TRACE is set, its project, a screenshot and its log are saved under
 -- $REAPER_SANDBOX_OUT/trace/<test name>/. With $REAPER_SANDBOX_EXITFIRST=1 the run stops at the first failure.
-local S = dofile(os.getenv("REAPER_SANDBOX_LIB"))
-assert(loadfile((os.getenv("REAPER_SANDBOX_LIB"):gsub("sandbox.lua$", "diagnostics.lua"))))(S)
-local list = os.getenv("REAPER_SANDBOX_TESTS") or ""
-local trace = os.getenv("REAPER_SANDBOX_TRACE") == "1"
-local exitfirst = os.getenv("REAPER_SANDBOX_EXITFIRST") == "1"
+local lib = ...
+local S = dofile(lib)
+assert(loadfile((lib:gsub("sandbox.lua$", "diagnostics.lua"))))(S)
+local list = S.env("REAPER_SANDBOX_TESTS") or ""
+local trace = S.env("REAPER_SANDBOX_TRACE") == "1"
+local exitfirst = S.env("REAPER_SANDBOX_EXITFIRST") == "1"
 local SEP = package.config:sub(1, 1)
 
 local SKIP = {}
