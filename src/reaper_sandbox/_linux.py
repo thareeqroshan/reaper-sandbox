@@ -40,7 +40,7 @@ def lock_setup(file) -> None:
     fcntl.flock(file, fcntl.LOCK_EX)
 
 
-def install(archive: Path, cache: Path) -> None:
+def install(archive: Path, cache: Path, sha256: str) -> None:
     with tarfile.open(archive) as tar:
         tar.extractall(cache, filter="tar")
 

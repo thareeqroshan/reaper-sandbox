@@ -161,7 +161,7 @@ def setup(version: str = REAPER_VERSION, sha256: str | None = None, imgui: bool 
             fetch(reaper_url(version), source, sha256)
         CACHE.mkdir(parents=True, exist_ok=True)
         try:
-            backend.install(source, CACHE)
+            backend.install(source, CACHE, sha256)
         finally:
             if archive is None:
                 source.unlink(missing_ok=True)

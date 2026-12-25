@@ -79,17 +79,54 @@ def remove_tree(root: Path) -> None:
         retry_io(shutil.rmtree, root)
 
 
-def install(archive: Path, cache: Path) -> None:
+def _installer_path(directory: Path) -> Path | None:
+    # The pinned NSIS stub can hang on a modal error before parsing /S if its path
+    # cannot be represented in the system code page. Only staging needs this restriction.
+    if str(directory).isascii():
+        return directory
+    short = C.create_unicode_buffer(32768)
+    size = _k.GetShortPathNameW(str(directory), short, len(short))
+    if 0 < size < len(short) and short.value.isascii():
+        return Path(short.value)
+    return None
+
+
+def install(archive: Path, cache: Path, sha256: str) -> None:
+    from .setup_env import sha256_file
+
     dest = cache / REAPER_PATH
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-        app = Path(tmp).resolve() / "REAPER"
-        installer = archive.resolve()
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp, ExitStack() as cleanup:
+        stage = Path(tmp)
+        work = _installer_path(stage)
+        if work is None:
+            work = _installer_path(Path(cleanup.enter_context(tempfile.TemporaryDirectory())))
+        if work is None:
+            raise OSError("REAPER setup needs a writable TEMP folder with an ASCII path")
+        installer = work / "setup.exe"
+        shutil.copyfile(archive, installer)
+        if sha256_file(installer) != sha256:
+            raise ValueError("checksum mismatch for the staged Windows installer")
+        app = work / "REAPER"
         # NSIS needs /D last and unquoted, even with spaces. No shell.
-        subprocess.run(f'"{installer}" /S /PORTABLE /D={app}', executable=installer, check=True, timeout=180)
+        cmd = f'"{installer}" /S /PORTABLE /D={app}'
+        proc, _ = _spawn(installer, cmd, _environment(work, work, {}), show=False, detach=False)
+        try:
+            deadline = time.monotonic() + 180
+            while not _exited(proc.handle, 0.1):
+                if time.monotonic() >= deadline or any(
+                    _title(w) == "NSIS Error" for w in _handles(proc.desktop, proc.pid)
+                ):
+                    raise OSError("portable REAPER installation stalled or reported an NSIS error")
+            if proc.poll() != 0:
+                raise OSError(f"portable REAPER installer exited with code {proc.returncode}")
+        finally:
+            close([proc])
         if not (app / EXE).is_file():
             raise OSError("the portable REAPER installer did not create reaper.exe")
-        retry_io(app.rename, dest)
+        if not work.samefile(stage):
+            shutil.copytree(app, stage / "REAPER")
+        retry_io((stage / "REAPER").rename, dest)
 
 
 def plugins(folder: Path):
@@ -164,6 +201,7 @@ def _bind(fn, result, *args):
 _bind(_k.CreateProcessW, W.BOOL, W.LPCWSTR, W.LPWSTR, W.LPVOID, W.LPVOID, W.BOOL, W.DWORD,
       W.LPVOID, W.LPCWSTR, C.POINTER(_StartupInfo), C.POINTER(_ProcessInfo))
 _bind(_k.GetCurrentProcess, W.HANDLE)
+_bind(_k.GetShortPathNameW, W.DWORD, W.LPCWSTR, W.LPWSTR, W.DWORD)
 _bind(_k.GetCurrentThreadId, W.DWORD)
 _bind(_k.OpenProcess, W.HANDLE, W.DWORD, W.BOOL, W.DWORD)
 _bind(_k.GetProcessTimes, W.BOOL, W.HANDLE, *([C.POINTER(W.FILETIME)] * 4))
@@ -286,8 +324,9 @@ def _environment(app: Path, home: Path, env: dict) -> C.Array:
     for key in ("COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432",
                 "VST_PATH", "VST3_PATH", "CLAP_PATH", "LV2_PATH"):
         values[key] = str(empty)
-    values["PYTHONUTF8"] = "1"
-    values["PYTHONPATH"] = values["REAPER_SANDBOX_PYTHONPATH"]
+    if "REAPER_SANDBOX_PYTHONPATH" in values:
+        values["PYTHONUTF8"] = "1"
+        values["PYTHONPATH"] = values["REAPER_SANDBOX_PYTHONPATH"]
     if any("\0" in k or "=" in k or "\0" in v for k, v in values.items()):
         raise ValueError("invalid Windows environment variable")
     # REAPER's Lua getenv converts through the ANSI code page, unlike CreateProcessW.
@@ -312,17 +351,12 @@ def lua_cli() -> None:
         sys.exit(main())
 
 
-def launch(app: Path, out: Path, home: Path, env: dict, screen: str, detach: bool, show: bool,
-           procs: list[Process]) -> tuple[Process, str]:
+def _spawn(exe: Path, command: str, block: C.Array, *, show: bool, detach: bool) -> tuple[Process, str]:
     # Even a shown session needs a unique identity for its job and session record.
     display = "reaper-sandbox-" + secrets.token_hex(16)
-    exe = str(app / EXE)
-    args = [exe, "-newinst", "-cfgfile", str(app / "reaper.ini"), "-nosplash", "-ignoreerrors", "-new"]
-    cmd = C.create_unicode_buffer(subprocess.list2cmdline(args))
+    cmd = C.create_unicode_buffer(command)
     si = _StartupInfo(cb=C.sizeof(_StartupInfo), lpDesktop="Default" if show else display)
     pi = _ProcessInfo()
-    block = _environment(app, home, env)
-    (out / "reaper.log").touch()
     with ExitStack() as cleanup:
         desktop = None
         if not show:
@@ -334,13 +368,14 @@ def launch(app: Path, out: Path, home: Path, env: dict, screen: str, detach: boo
         if C.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
             raise OSError("REAPER job name already in use")
         flags = 0x00000004 | 0x00000400 | subprocess.CREATE_NEW_PROCESS_GROUP  # suspended, Unicode environment
-        _check(_k.CreateProcessW(exe, cmd, None, None, False, flags, block, str(app), C.byref(si), C.byref(pi)))
+        _check(_k.CreateProcessW(str(exe), cmd, None, None, False, flags, block, str(exe.parent), C.byref(si), C.byref(pi)))
         cleanup.callback(_k.CloseHandle, pi.process)
         try:
             _check(_k.AssignProcessToJobObject(job, pi.process))
             # Keep the job name open across CLI exits, without a daemon or kill-on-close.
-            remote = W.HANDLE()
-            _check(_k.DuplicateHandle(_k.GetCurrentProcess(), job, pi.process, C.byref(remote), _JOB_QUERY, False, 0))
+            if detach:
+                remote = W.HANDLE()
+                _check(_k.DuplicateHandle(_k.GetCurrentProcess(), job, pi.process, C.byref(remote), _JOB_QUERY, False, 0))
             proc = Process(pi, job, desktop)
             if _k.ResumeThread(pi.thread) == _FAILED:
                 raise C.WinError(C.get_last_error())
@@ -350,8 +385,17 @@ def launch(app: Path, out: Path, home: Path, env: dict, screen: str, detach: boo
             raise
         finally:
             _k.CloseHandle(pi.thread)
-        procs.append(proc)
         cleanup.pop_all()
+    return proc, display
+
+
+def launch(app: Path, out: Path, home: Path, env: dict, screen: str, detach: bool, show: bool,
+           procs: list[Process]) -> tuple[Process, str]:
+    args = [app / EXE, "-newinst", "-cfgfile", app / "reaper.ini", "-nosplash", "-ignoreerrors", "-new"]
+    (out / "reaper.log").touch()
+    proc, display = _spawn(app / EXE, subprocess.list2cmdline(args), _environment(app, home, env),
+                           show=show, detach=detach)
+    procs.append(proc)
     env["DISPLAY"] = display
     env["REAPER_SANDBOX_SCREEN"] = screen
     env["REAPER_SANDBOX_SHOW"] = "1" if show else "0"

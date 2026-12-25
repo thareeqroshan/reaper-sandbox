@@ -116,20 +116,26 @@ class OfflineSetupTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows installer")
     def test_verified_installer_is_portable_even_with_spaces(self):
-        installer = self.tmp / "official installer.exe"
+        installer = self.tmp / "official \u97f3 installer.exe"
         installer.write_bytes(b"test")
 
-        def install(command, *, executable, check, timeout):
-            self.assertEqual(executable, installer)
-            prefix = f'"{installer}" /S /PORTABLE /D='
+        def install(executable, command, block, *, show, detach):
+            self.assertFalse(show or detach)
+            self.assertTrue(str(executable).isascii())
+            self.assertEqual(executable.read_bytes(), installer.read_bytes())
+            prefix = f'"{executable}" /S /PORTABLE /D='
             self.assertTrue(command.startswith(prefix))
             dest = Path(command.removeprefix(prefix))
-            self.assertTrue(dest.is_relative_to(self.reaper_dir.parent))
+            self.assertEqual(dest.parent, executable.parent)
             dest.mkdir()
             (dest / "reaper.exe").touch()
+            proc = mock.Mock()
+            proc.poll.return_value = 0
+            return proc, "private"
 
         with mock.patch.object(setup_env, "REAPER_SHA256", setup_env.sha256_file(installer)), \
-                mock.patch("subprocess.run", side_effect=install) as run:
+                mock.patch.object(backend, "_spawn", side_effect=install) as run, \
+                mock.patch.object(backend, "_exited", return_value=True), mock.patch.object(backend, "close"):
             self.assertEqual(self.cli("--from", str(installer), "--apt"), (0, ""))
             self.assertEqual(setup_env.installed_version(), setup_env.REAPER_VERSION)
             self.assertEqual(self.cli(), (0, ""))
