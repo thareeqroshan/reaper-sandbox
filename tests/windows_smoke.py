@@ -149,6 +149,8 @@ def check_hidden(work):
 
 def main():
     assert os.environ.get("REAPER_SANDBOX_HOME") and setup_env.installed_version() == setup_env.REAPER_VERSION
+    quick = subprocess.run(["reaper-sandbox-quick", "doctor"], capture_output=True, encoding="utf-8", timeout=60)
+    assert quick.returncode == 0 and str(setup_env.REAPER_DIR) in quick.stdout, quick.stderr
     with tempfile.TemporaryDirectory(prefix="REAPER \u97f3 ") as directory:
         work = Path(directory).resolve()  # the runner's TEMP may use a short (8.3) alias
         os.environ["REAPER_SANDBOX_SESSIONS"] = str(work / "sessions")

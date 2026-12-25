@@ -38,6 +38,8 @@ def compare(actual, baseline, diff, limit):
 
 
 def main(argv=None):
+    if argv is None:
+        cli.configure_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("theme", type=Path)
     parser.add_argument("--out", type=Path, default=Path("theme-shots"))

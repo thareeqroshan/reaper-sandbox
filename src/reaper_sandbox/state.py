@@ -10,6 +10,8 @@ from . import cli, sandbox
 
 
 def main(argv=None):
+    if argv is None:
+        cli.configure_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", nargs="?", type=Path)
     parser.add_argument("--setup", type=Path, help="Lua script or harness to run before inspection")

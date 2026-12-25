@@ -35,7 +35,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - name: Private Windows install, hidden sessions, rendering, cleanup and opt-in display
         env:
-          REAPER_SANDBOX_HOME: ${{ runner.temp }}\private REAPER cache
+          REAPER_SANDBOX_HOME: "${{ runner.temp }}\\private REAPER cache \u97f3"
         run: |
           reaper-sandbox setup
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

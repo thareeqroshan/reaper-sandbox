@@ -505,11 +505,17 @@ def fix_json_flag(argv: list[str]) -> list[str]:
     return out
 
 
-def main(argv: list[str] | None = None) -> int:
-    if argv is None and os.name == "nt":
+def configure_stdio() -> None:
+    """Keep redirected Windows CLI input and output in UTF-8, including the quick launcher."""
+    if os.name == "nt":
         for stream in (sys.stdin, sys.stdout, sys.stderr):
             if hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        configure_stdio()
     argv = sys.argv[1:] if argv is None else list(argv)
     args = build_parser().parse_args(fix_json_flag(argv))
     # a CI cancel (SIGTERM) or a closed terminal (SIGHUP) cleans up like Ctrl-C: REAPER and its display are stopped

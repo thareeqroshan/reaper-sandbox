@@ -8,6 +8,8 @@ from . import backend, cli, cli_session, setup_env
 
 
 def main(argv=None):
+    if argv is None:
+        cli.configure_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apt", action="store_true", help="allow setup to use sudo apt-get on Linux")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="command to run after setup")
