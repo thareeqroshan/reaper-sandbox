@@ -1,0 +1,21 @@
+# Temporary feasibility check: does REAPER run on a hidden desktop on Windows?
+name: windows-probe
+on:
+  push:
+    paths: ["tools/winprobe/**", ".github/workflows/windows-probe.yml"]
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q pillow
+      - run: python -u tools/winprobe/probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe
+          path: probe-out
