@@ -249,7 +249,7 @@ def _ago(t: float | None) -> str:
 def cmd_start(a) -> int:
     from . import setup_env
 
-    if not (setup_env.REAPER_DIR / "reaper").exists():
+    if setup_env.installed_version() is None:
         raise CliError(f"REAPER is not installed (looked in {setup_env.REAPER_DIR})", ENVIRONMENT,
                        "install it with: reaper-sandbox setup")
     installs = [sandbox.parse_install(x) for x in a.install]
@@ -490,6 +490,6 @@ def run(a) -> int:
     except SessionTimeout as e:
         err(f"error: {e}")
         return TIMEOUT
-    except SessionError as e:
+    except (SessionError, OSError) as e:
         err(f"error: {e}")
         return ENVIRONMENT

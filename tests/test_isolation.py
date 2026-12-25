@@ -35,7 +35,7 @@ class Isolation(unittest.TestCase):
 
     def test_stuck_dialog_does_not_repeat_confirmation(self):
         state = dict(done=set(), seen={}, logged=set(), used=set())
-        with tempfile.TemporaryDirectory() as root, patch.object(sandbox, "xdotool") as send, \
+        with tempfile.TemporaryDirectory() as root, patch.object(sandbox.backend, "press") as send, \
                 patch.object(sandbox.time, "monotonic") as clock:
             (Path(root) / "answers.txt").write_text("Prompt\tbutton:ok\n")
             for clock.return_value in (0, 1, 3, 6, 9):

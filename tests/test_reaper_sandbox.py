@@ -66,6 +66,9 @@ class TestDialogs(unittest.TestCase):
     def test_known_safe_prompt_is_accepted(self):
         self.assertEqual(dialogs.decide("Portable installation", 0, None).keys, ("Return",))
 
+    def test_first_device_question_does_not_open_preferences(self):
+        self.assertEqual(dialogs.decide("You have not yet selected an audio device.", 0, None).keys, ("No",))
+
     def test_parse_answers(self):
         self.assertEqual(dialogs.parse_answers("Rename\tKick\nbad line\n\tx\n"), [("Rename", "Kick")])
 
@@ -83,7 +86,8 @@ class TestHelpers(unittest.TestCase):
 
     def test_reaper_ini_uses_dummy_audio(self):
         ini = sandbox.reaper_ini(48000, 256, now=1)
-        for line in ("linux_audio_mode=2", "audiocloseinactive=0", "dummy_srate=48000", "dummy_blocksize=256", "verchk=0"):
+        mode = "mode=4" if os.name == "nt" else "linux_audio_mode=2"
+        for line in (mode, "audiocloseinactive=0", "dummy_srate=48000", "dummy_blocksize=256", "verchk=0"):
             self.assertIn(line, ini)
 
     def test_reaper_window_fills_screen(self):

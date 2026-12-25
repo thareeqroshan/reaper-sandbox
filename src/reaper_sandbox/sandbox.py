@@ -1,6 +1,6 @@
 """Run one throwaway REAPER instance on its own virtual display and collect the results.
 
-Each run gets a fresh portable REAPER copied into a temp folder, its own Xvfb display and window manager, Dummy Audio,
+Each run gets a fresh portable REAPER copied into a temp folder, its own hidden display, Dummy Audio,
 the cached native extensions, and whatever you asked to install. REAPER runs the generated __startup.lua; the Lua
 side writes result.json; this side answers dialogs and takes screenshots while it waits.
 """
@@ -11,7 +11,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -20,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import dialogs
+from . import backend, dialogs, setup_env
 
 LUA_DIR = Path(__file__).parent / "lua"
 
@@ -91,7 +90,8 @@ def screen_size(screen: str) -> tuple[int, int]:
     return int(w), int(h)
 
 
-def reaper_ini(sample_rate: int, block_size: int, now: int | None = None, screen: str = "1280x900x24") -> str:
+def reaper_ini(sample_rate: int, block_size: int, now: int | None = None, screen: str = "1280x900x24",
+               app: Path | None = None) -> str:
     """Settings for a quiet headless REAPER: Dummy Audio that keeps running unfocused, no update check, no plugin scan.
     The main window fills the virtual screen, so screen recordings show all of it."""
     now = int(time.time()) if now is None else now
@@ -105,14 +105,9 @@ def reaper_ini(sample_rate: int, block_size: int, now: int | None = None, screen
             f"wnd_w={sw}",
             f"wnd_h={sh}",
             "wnd_state=0",
-            "vstpath=",
-            "clap_path_linux=",
-            "lv2path_linux=;",
+            *backend.settings(sample_rate, block_size, app),
             "verchk=0",
             "audiocloseinactive=0",
-            "linux_audio_mode=2",
-            f"linux_audio_srate={sample_rate}",
-            f"linux_audio_bsize={block_size}",
             "[audioconfig]",
             "mode=4",
             f"dummy_srate={sample_rate}",
@@ -190,53 +185,6 @@ def copy_install(app: Path, inst: Install) -> list[str]:
     return written
 
 
-def start_xvfb(screen: str, detach: bool = False) -> tuple[subprocess.Popen, str]:
-    """Start Xvfb on a free display; it reports the display number through a pipe."""
-    r_fd, w_fd = os.pipe()
-    proc = subprocess.Popen(
-        ["Xvfb", "-displayfd", str(w_fd), "-screen", "0", screen, "-nolisten", "tcp"],
-        pass_fds=(w_fd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=detach,
-    )
-    os.close(w_fd)
-    data = b""
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline and b"\n" not in data:
-        chunk = os.read(r_fd, 64)
-        if not chunk:
-            break
-        data += chunk
-    os.close(r_fd)
-    disp = data.decode().strip()
-    if not disp:
-        proc.kill()
-        raise RuntimeError("Xvfb did not report a display number")
-    return proc, f":{disp}"
-
-
-def list_windows(env: dict[str, str]) -> list[tuple[str, int, str]]:
-    """(window id, pid, title) for every window on the display."""
-    try:
-        res = subprocess.run(["wmctrl", "-lp"], env=env, capture_output=True, text=True, timeout=2)
-    except Exception:
-        return []
-    wins = []
-    for line in res.stdout.splitlines():
-        parts = line.split(None, 4)
-        if len(parts) >= 5:
-            try:
-                wins.append((parts[0], int(parts[2]), parts[4]))
-            except ValueError:
-                pass
-    return wins
-
-
-def xdotool(env: dict[str, str], *args: str) -> None:
-    try:
-        subprocess.run(["xdotool", *args], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
-    except Exception:
-        pass
-
-
 def start_recording(env: dict[str, str], screen: str, fps: int, dest: Path) -> subprocess.Popen:
     """Record the whole virtual display with ffmpeg (x11grab) until stop_recording()."""
     w, h = screen_size(screen)
@@ -299,17 +247,6 @@ def finish_recording(raw: Path, dest: Path, captions: list[tuple[float, float, s
     return f"ok {dest.stat().st_size // 1024} KB"
 
 
-def capture_window(env: dict[str, str], wid: str, out_png: Path) -> str:
-    try:
-        res = subprocess.run(["import", "-window", wid, str(out_png)], env=env, capture_output=True, text=True, timeout=5)
-        if res.returncode == 0 and out_png.exists():
-            ident = subprocess.run(["identify", "-format", "%wx%h", str(out_png)], capture_output=True, text=True, timeout=3)
-            return f"ok {ident.stdout.strip() or '?'}"
-        return f"import failed: {res.stderr.strip()}"
-    except Exception as exc:
-        return f"error: {exc}"
-
-
 def contact_sheet(pngs: list[Path], dest: Path, cols: int = 3, width: int = 490) -> str:
     """Tile screenshots into one labelled PNG: one image to review instead of many."""
     if not pngs or shutil.which("montage") is None:
@@ -340,7 +277,7 @@ def handle_dialogs(env, reaper_pid, wins, out: Path, state: dict, log) -> None:
             # prompt with Escape, leaving final termination to the run deadline.
             count, at = retries.get(wid, (0, float("inf")))
             if count < 2 and time.monotonic() >= at:
-                xdotool(env, "windowactivate", "--sync", wid, "key", "Escape")
+                backend.press(env, pid, wid, "Escape")
                 retries[wid] = (count + 1, time.monotonic() + 2)
                 log(f"dialog '{title}' still open: pressed Escape")
             continue
@@ -361,7 +298,7 @@ def handle_dialogs(env, reaper_pid, wins, out: Path, state: dict, log) -> None:
         if act.kind in ("skip", "wait"):
             continue
         if act.kind == "type":
-            xdotool(env, "windowactivate", "--sync", wid, "key", "ctrl+a", "type", "--clearmodifiers", "--delay", "10", act.text)
+            backend.type_text(env, pid, wid, act.text)
             time.sleep(0.1)
         if dialogs.is_evaluation(title):
             # Return does not always reach its "Still Evaluating" button: escalate while the window stays open
@@ -370,19 +307,24 @@ def handle_dialogs(env, reaper_pid, wins, out: Path, state: dict, log) -> None:
             if time.monotonic() - last < 1.0:
                 continue
             tries[wid] = (n + 1, time.monotonic())
-            if n % 3 == 0:
-                xdotool(env, "windowactivate", "--sync", wid, "key", "Return")
-            elif n % 3 == 1:
-                subprocess.run(["wmctrl", "-i", "-c", wid], env=env, capture_output=True, timeout=3)
-            else:
-                xdotool(env, "windowactivate", "--sync", wid, "key", "Escape")
+            backend.press(env, pid, wid, ("Return", "Close", "Escape")[n % 3])
             if n == 0:
                 log(f"dialog '{title}': {act.note}")
             continue
-        xdotool(env, "windowactivate", "--sync", wid, "key", *act.keys)
+        for key in act.keys:
+            backend.press(env, pid, wid, key)
         state["done"].add(wid)
         retries[wid] = (0, time.monotonic() + 2)
         log(f"dialog '{title}': {act.note}")
+
+
+def write_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    if os.name == "nt":
+        backend.retry_io(tmp.replace, path)
+    else:
+        tmp.replace(path)
 
 
 def handle_shots(env, reaper_pid, wins, out: Path) -> None:
@@ -401,9 +343,12 @@ def handle_shots(env, reaper_pid, wins, out: Path) -> None:
             wid = cands[-1][0] if cands else None
         else:
             wid = next((w for w, t in mine if pat.lower() in t.lower()), None)
-        msg = capture_window(env, wid, out / f"{name}.png") if wid else f"no window (open: {[t for _, t in mine]})"
+        if wid:
+            msg = backend.capture_window(env, reaper_pid, wid, out / f"{name}.png")
+        else:
+            msg = f"no window (open: {[t for _, t in mine]})"
         req.unlink(missing_ok=True)
-        (out / f"shotack_{n}.txt").write_text(msg + "\n", encoding="utf-8")
+        write_atomic(out / f"shotack_{n}.txt", msg + "\n")
 
 
 def handle_captions(out: Path, t0: float | None, captions: list[list], marks: dict | None = None) -> None:
@@ -422,7 +367,7 @@ def handle_captions(out: Path, t0: float | None, captions: list[list], marks: di
             captions.append([now, None, text])
 
 
-QUIT_GRACE = 3.0  # seconds REAPER gets to quit on its own before it is terminated
+QUIT_GRACE = backend.QUIT_GRACE
 
 _live: set["Instance"] = set()
 _live_lock = threading.Lock()
@@ -436,17 +381,6 @@ def stop_all() -> None:
         inst.kill()
 
 
-def _signal_group(proc: subprocess.Popen, sig: int) -> None:
-    """Send sig to the process and, when it leads its own process group, to everything it started."""
-    try:
-        if os.getpgid(proc.pid) == proc.pid:
-            os.killpg(proc.pid, sig)
-        else:
-            proc.send_signal(sig)
-    except (ProcessLookupError, PermissionError):
-        pass
-
-
 class Instance:
     """One throwaway REAPER: its own resource folder, virtual display, window manager and (optionally) recorder.
 
@@ -455,19 +389,21 @@ class Instance:
     """
 
     def __init__(self, cfg: RunConfig):
-        if not (cfg.reaper_dir / "reaper").exists():
+        if os.name == "nt" and (cfg.reaper_dir != setup_env.REAPER_DIR or cfg.plugins_dir != setup_env.PLUGINS_DIR):
+            raise ValueError("Windows sessions only use the private REAPER and extensions from `reaper-sandbox setup`")
+        if not (cfg.reaper_dir / backend.EXE).is_file():
             raise FileNotFoundError(f"REAPER not found at {cfg.reaper_dir}. Run `reaper-sandbox setup` first.")
         self.cfg = cfg
         if cfg.root is not None:
-            cfg.root.mkdir(parents=True, exist_ok=True)
+            cfg.root.mkdir(parents=True, exist_ok=not (os.name == "nt" and cfg.detach))
             self.root = cfg.root
         else:
             self.root = Path(tempfile.mkdtemp(prefix=f"reaper-sandbox-{cfg.tag}-"))
         self.app, self.out, self.home = self.root / "REAPER", self.root / "out", self.root / "home"
-        self.procs: list[subprocess.Popen] = []
+        self.procs: list[backend.Process] = []
         self.env: dict[str, str] = {}
         self.display = ""
-        self.reaper: subprocess.Popen | None = None
+        self.reaper: backend.Process | None = None
         self.dialog_state = {"seen": {}, "done": set(), "used": set(), "logged": set()}
         self.recorder: subprocess.Popen | None = None
         self.rec_t0: float | None = None
@@ -489,16 +425,18 @@ class Instance:
         app, out, home = self.app, self.out, self.home
         for d in (app / "UserPlugins", app / "Scripts", app / "Effects", out, home):
             d.mkdir(parents=True, exist_ok=True)
-        # a real copy, not symlinks: REAPER finds its resources next to /proc/self/exe
+        # A real copy, not symlinks: portable REAPER finds its resources beside its executable.
         for item in cfg.reaper_dir.iterdir():
+            if item.name.lower() in backend.EXCLUDE:
+                continue
             dst = app / item.name
             if item.is_dir():
                 shutil.copytree(item, dst, symlinks=True, dirs_exist_ok=True)
             else:
                 shutil.copy2(item, dst)
         if cfg.plugins_dir.exists():
-            for so in cfg.plugins_dir.glob("*.so"):
-                shutil.copy2(so, app / "UserPlugins" / so.name)
+            for plugin in backend.plugins(cfg.plugins_dir):
+                shutil.copy2(plugin, app / "UserPlugins" / plugin.name)
         if cfg.license_path and cfg.license_path.exists():
             shutil.copy2(cfg.license_path, app / "reaper-license.rk")
         for inst in cfg.installs:
@@ -507,19 +445,12 @@ class Instance:
         if cfg.answers is not None:
             shutil.copy2(cfg.answers, out / "answers.txt")
         (app / "Scripts" / "__startup.lua").write_text(cfg.startup_lua, encoding="utf-8")
-        (app / "reaper.ini").write_text(reaper_ini(cfg.sample_rate, cfg.block_size, screen=cfg.screen), encoding="ascii")
+        ini = reaper_ini(cfg.sample_rate, cfg.block_size, screen=cfg.screen, app=app)
+        (app / "reaper.ini").write_text(ini, encoding="utf-8")
 
-        xvfb, display = start_xvfb(cfg.screen, cfg.detach)
-        self.display = display
-        self.procs.append(xvfb)
-        with _live_lock:
-            _live.add(self)
         env = host_env()
         env.update({
-            "DISPLAY": display,
             "HOME": str(home),
-            "XDG_CONFIG_HOME": str(home / ".config"),
-            "LIBGL_ALWAYS_SOFTWARE": "1",
             "REAPER_SANDBOX_OUT": str(out),
             "REAPER_SANDBOX_LIB": str(LUA_DIR / "sandbox.lua"),
             # S.cli() runs this same reaper-sandbox from inside REAPER
@@ -528,17 +459,10 @@ class Instance:
         })
         env.update(cfg.env)
         self.env = env
-        if shutil.which("openbox"):
-            self.procs.append(subprocess.Popen(["openbox"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                               start_new_session=cfg.detach))
-            time.sleep(0.3)
-
-        with open(out / "reaper.log", "wb") as rlog:
-            self.reaper = subprocess.Popen([str(app / "reaper"), "-newinst", "-nosplash", "-ignoreerrors", "-new"],
-                                           env=env, cwd=str(app), stdout=rlog, stderr=subprocess.STDOUT,
-                                           start_new_session=True)  # its own process group: stop() ends its children too
-        self.procs.append(self.reaper)
-        self.log(f"REAPER pid {self.reaper.pid} on {display}" + (f" ({cfg.label})" if cfg.label else ""))
+        with _live_lock:
+            _live.add(self)
+        self.reaper, self.display = backend.launch(app, out, home, env, cfg.screen, cfg.detach, self.procs)
+        self.log(f"REAPER pid {self.reaper.pid} on {self.display}" + (f" ({cfg.label})" if cfg.label else ""))
         if cfg.record:
             self.start_recording()
 
@@ -550,7 +474,7 @@ class Instance:
         """Answer dialogs, take requested screenshots, stamp captions. Call every ~0.1 s."""
         if self.reaper is None:
             return
-        wins = list_windows(self.env)
+        wins = backend.list_windows(self.env, self.reaper.pid)
         handle_dialogs(self.env, self.reaper.pid, wins, self.out, self.dialog_state, self.log)
         handle_shots(self.env, self.reaper.pid, wins, self.out)
         handle_captions(self.out, self.rec_t0, self.captions, self.marks)
@@ -616,23 +540,16 @@ class Instance:
                 return "quit"
             except subprocess.TimeoutExpired:
                 pass
-            _signal_group(r, signal.SIGTERM)
-            try:
-                r.wait(timeout=3)
-                return "terminated"
-            except subprocess.TimeoutExpired:
-                pass
+            return backend.terminate(r)
         except KeyboardInterrupt:
             pass  # a second Ctrl-C: stop waiting
-        _signal_group(r, signal.SIGKILL)
+        backend.kill([r])
         r.wait()
         return "killed"
 
     def kill(self) -> None:
         """End REAPER and its display now, without asking. Safe to call from another thread."""
-        for p in self.procs:
-            if p.poll() is None:
-                _signal_group(p, signal.SIGKILL)
+        backend.kill(self.procs)
 
     def stop(self) -> None:
         """Stop recording, quit REAPER cleanly, end the display and window manager, and delete the folder."""
@@ -644,21 +561,13 @@ class Instance:
                 self.log(f"REAPER did not quit when asked; {how}")
         except KeyboardInterrupt:
             self.kill()
-        for p in reversed(self.procs):
-            if p.poll() is None:
-                p.terminate()
-                try:
-                    p.wait(timeout=3)
-                except (subprocess.TimeoutExpired, KeyboardInterrupt):
-                    p.kill()
-                    p.wait(timeout=3)
-        self.procs.clear()
+        backend.close(self.procs)
         with _live_lock:
             _live.discard(self)
         if self.cfg.keep:
             self.log(f"kept sandbox at {self.root}")
         else:
-            shutil.rmtree(self.root, ignore_errors=True)
+            backend.remove_tree(self.root)
 
 
 def run(cfg: RunConfig) -> dict:

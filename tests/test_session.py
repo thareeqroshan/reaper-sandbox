@@ -15,7 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from reaper_sandbox import session as sess  # noqa: E402
+from reaper_sandbox import backend, session as sess  # noqa: E402
 from reaper_sandbox.session import LuaError, Session, SessionError, SessionNotFound  # noqa: E402
 
 FAKE = ROOT / "tests" / "fake_reaper"
@@ -60,6 +60,58 @@ class SessionUnitTest(unittest.TestCase):
         self.assertIn("not running", str(cm.exception))
         Session._load("old").stop()
         self.assertFalse(d.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows private sessions")
+    def test_windows_refuses_foreign_install_or_replaced_session(self):
+        with self.assertRaisesRegex(ValueError, "private REAPER"):
+            Session.start("test", reaper_dir=self.tmp / "other")
+        root = self.tmp / "test"
+        root.mkdir()
+        record = {"name": "test", "root": str(root), "out": str(root / "out"),
+                  "app": str(root / "REAPER"), "display": "reaper-sandbox-" + "1" * 32}
+        stale = Session(record)
+        (root / "session.json").write_text(json.dumps({**record, "display": "reaper-sandbox-" + "2" * 32}))
+        with self.assertRaisesRegex(SessionError, "replaced"):
+            stale.stop()
+        self.assertTrue((root / "session.json").exists())
+
+
+@unittest.skipUnless(os.name == "nt", "Win32 process and desktop APIs")
+class WindowsSessionTest(unittest.TestCase):
+    def test_new_desktop_without_windows_is_not_a_startup_failure(self):
+        import secrets
+
+        name = "reaper-sandbox-" + secrets.token_hex(16)
+        desktop = backend._check(backend._u.CreateDesktopW(name, None, None, 0, backend._GENERIC_ALL, None))
+        self.addCleanup(backend._u.CloseDesktop, desktop)
+        self.assertEqual(backend.list_windows({"DISPLAY": name}, os.getpid()), [])
+
+    def test_pid_reuse_never_sends_quit_or_ends_a_job(self):
+        record = {"display": "reaper-sandbox-" + "a" * 32, "pids": {"reaper": 42}, "starts": {"reaper": "1"}}
+        quit_request = mock.Mock()
+        with mock.patch.object(backend, "_k") as kernel, mock.patch.object(backend, "_created", return_value="2"), \
+                mock.patch.object(backend, "_active", return_value=1):
+            kernel.WaitForSingleObject.return_value = backend._WAIT_TIMEOUT
+            self.assertFalse(backend.alive(record))
+            with self.assertRaisesRegex(OSError, "identity changed"):
+                backend.stop_session(record, quit_request)
+            quit_request.assert_not_called()
+            kernel.TerminateJobObject.assert_not_called()
+            kernel.TerminateProcess.assert_not_called()
+
+    def test_external_fx_cannot_seed_the_shared_index(self):
+        with tempfile.TemporaryDirectory() as d:
+            app, base = Path(d) / "instance", Path(d) / "base"
+            fx = base / "Plugins" / "FX"
+            fx.mkdir(parents=True)
+            for name in ("reaeq.dll", "reasynth.dll"):
+                (fx / name).touch()
+            app.mkdir()
+            index = app / "reaper-vstplugins64.ini"
+            index.write_text("[vstcache]\nreaeq.dll=1\nreasynth.dll=2\noutside.dll=3\n")
+            with self.assertRaisesRegex(OSError, "unexpected plug-ins"):
+                backend.cache_fx(app, base)
+            self.assertFalse((base / index.name).exists())
 
 
 @unittest.skipUnless(HAVE_E2E, "needs Xvfb, lua5.4 and wmctrl")

@@ -27,7 +27,8 @@
 --   S.json(text)                decode JSON into Lua tables
 -- Results go to $REAPER_SANDBOX_OUT/result.json, which the Python side reads.
 local S = {}
-local OUT = os.getenv("REAPER_SANDBOX_OUT") or reaper.GetResourcePath()
+local out_path, lib_path = ...
+local OUT = out_path or os.getenv("REAPER_SANDBOX_OUT") or reaper.GetResourcePath()
 local SEP = package.config:sub(1, 1)
 S.OUT = OUT
 S.checks, S.logs = {}, {}
@@ -62,10 +63,11 @@ end
 
 local function write_atomic(path, text)
   local f = assert(io.open(path .. ".tmp", "w"))
-  f:write(text)
-  f:close()
-  os.rename(path .. ".tmp", path)
+  assert(f:write(text))
+  assert(f:close())
+  assert(os.rename(path .. ".tmp", path))
 end
+S._write_atomic = write_atomic
 
 -- Screenshots are taken by the Python side (it owns the X display): we write a request file and wait for the ack.
 local shotn = 0
@@ -275,7 +277,7 @@ end
 local libs = {}
 function S.use(name)
   if not libs[name] then
-    local dir = (os.getenv("REAPER_SANDBOX_LIB") or ""):match("^(.*)[/\\]") or "."
+    local dir = (lib_path or os.getenv("REAPER_SANDBOX_LIB") or ""):match("^(.*)[/\\]") or "."
     libs[name] = assert(loadfile(dir .. SEP .. name .. ".lua"))(S)
   end
   return libs[name]
